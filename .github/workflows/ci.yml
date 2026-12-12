@@ -32,8 +32,15 @@ jobs:
       KEYSEARCHER_TRUSTED_HOSTS: localhost
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Read pinned verifier revision
+        id: verifier-revision
+        run: echo "sha=$(git rev-parse HEAD:vendor/keysearcher)" >> "$GITHUB_OUTPUT"
+      - name: Check out pinned verifier
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          submodules: recursive
+          repository: philpem/keysearcher
+          ref: ${{ steps.verifier-revision.outputs.sha }}
+          path: vendor/keysearcher
           ssh-key: ${{ secrets.KEYSEARCHER_SUBMODULE_DEPLOY_KEY }}
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
