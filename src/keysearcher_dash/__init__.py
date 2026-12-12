@@ -11,6 +11,7 @@ from typing import Any
 from flask import Flask
 from werkzeug.middleware.proxy_fix import ProxyFix
 
+from keysearcher_dash.admin_auth import init_admin_auth
 from keysearcher_dash.commands import init_commands
 from keysearcher_dash.config import load_config
 from keysearcher_dash.database import database
@@ -45,6 +46,7 @@ def create_app(config_overrides: Mapping[str, Any] | None = None) -> Flask:
     reference_verifier.init_app(app)
     init_rate_limits(app)
     init_commands(app)
+    init_admin_auth(app)
     app.register_blueprint(health_blueprint)
     app.register_blueprint(worker_api)
     app.register_blueprint(status_blueprint)

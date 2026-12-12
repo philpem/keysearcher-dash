@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width">
+    <title>Keysearcher administration</title>
+  </head>
+  <body>
+    <main>
+      <h1>Keysearcher administration</h1>
+      <p>Signed in as {{ display_name }}.</p>
+      <p>This initial administration surface is read-only. Campaign and trust changes remain explicit audited CLI operations.</p>
+      <form action="{{ url_for('admin.logout') }}" method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit">Sign out locally</button>
+      </form>
+    </main>
+  </body>
+</html>

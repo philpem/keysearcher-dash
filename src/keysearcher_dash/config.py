@@ -9,8 +9,10 @@ import os
 import secrets
 import time
 from collections.abc import Mapping
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from keysearcher_dash.clock import utc_now
 
@@ -65,6 +67,67 @@ def _credential_pepper(environment: Mapping[str, str], deployment: str) -> bytes
     return pepper.encode("utf-8")
 
 
+def _admin_oidc_config(
+    environment: Mapping[str, str], deployment: str
+) -> dict[str, Any]:
+    """Validate the optional administrator OpenID Connect client boundary."""
+
+    names = {
+        "metadata_url": "KEYSEARCHER_ADMIN_OIDC_METADATA_URL",
+        "client_id": "KEYSEARCHER_ADMIN_OIDC_CLIENT_ID",
+        "client_secret": "KEYSEARCHER_ADMIN_OIDC_CLIENT_SECRET",
+        "allowed_subjects": "KEYSEARCHER_ADMIN_OIDC_ALLOWED_SUBJECTS",
+    }
+    values = {key: environment.get(name, "").strip() for key, name in names.items()}
+    configured = [key for key, value in values.items() if value]
+    if not configured:
+        return {
+            "ADMIN_OIDC_ENABLED": False,
+            "ADMIN_OIDC_ALLOWED_SUBJECTS": frozenset(),
+        }
+    missing = [names[key] for key, value in values.items() if not value]
+    if missing:
+        raise ConfigurationError(
+            "administrator OpenID Connect configuration is incomplete; missing "
+            + ", ".join(missing)
+        )
+
+    metadata = urlsplit(values["metadata_url"])
+    loopback_development = (
+        deployment != "production"
+        and metadata.scheme == "http"
+        and metadata.hostname in {"127.0.0.1", "localhost"}
+    )
+    if (
+        metadata.hostname is None
+        or (metadata.scheme != "https" and not loopback_development)
+        or metadata.username is not None
+        or metadata.password is not None
+        or metadata.query
+        or metadata.fragment
+    ):
+        raise ConfigurationError(
+            "KEYSEARCHER_ADMIN_OIDC_METADATA_URL must be an HTTPS URL without "
+            "credentials, query or fragment"
+        )
+    allowed_subjects = frozenset(
+        subject.strip()
+        for subject in values["allowed_subjects"].split(",")
+        if subject.strip()
+    )
+    if not allowed_subjects:
+        raise ConfigurationError(
+            "KEYSEARCHER_ADMIN_OIDC_ALLOWED_SUBJECTS must contain an administrator"
+        )
+    return {
+        "ADMIN_OIDC_ENABLED": True,
+        "ADMIN_OIDC_METADATA_URL": values["metadata_url"],
+        "ADMIN_OIDC_CLIENT_ID": values["client_id"],
+        "ADMIN_OIDC_CLIENT_SECRET": values["client_secret"],
+        "ADMIN_OIDC_ALLOWED_SUBJECTS": allowed_subjects,
+    }
+
+
 def load_config(environment: Mapping[str, str] | None = None) -> dict[str, Any]:
     """Translate process environment into Flask configuration.
 
@@ -79,7 +142,7 @@ def load_config(environment: Mapping[str, str] | None = None) -> dict[str, Any]:
             "KEYSEARCHER_DEPLOYMENT must be development, testing, or production"
         )
 
-    return {
+    config = {
         "DEPLOYMENT": deployment,
         "DATABASE_URL": _required(values, "KEYSEARCHER_DATABASE_URL"),
         "SECRET_KEY": _secret_key(values, deployment),
@@ -95,10 +158,17 @@ def load_config(environment: Mapping[str, str] | None = None) -> dict[str, Any]:
         "WORKER_SOURCE_REQUESTS_PER_MINUTE": 600,
         "WORKER_CREDENTIAL_REQUESTS_PER_MINUTE": 180,
         "NODE_REGISTRATIONS_PER_HOUR": 10,
+        "ADMIN_AUTH_REQUESTS_PER_MINUTE": 30,
         "REFERENCE_LIBRARY_PATH": values.get(
             "KEYSEARCHER_REFERENCE_LIBRARY", str(_DEFAULT_REFERENCE_LIBRARY)
         ),
         "SESSION_COOKIE_HTTPONLY": True,
+        "SESSION_COOKIE_NAME": "keysearcher_admin_session",
+        "SESSION_COOKIE_PATH": "/admin",
         "SESSION_COOKIE_SAMESITE": "Lax",
         "SESSION_COOKIE_SECURE": deployment != "development",
+        "SESSION_REFRESH_EACH_REQUEST": False,
+        "PERMANENT_SESSION_LIFETIME": timedelta(hours=8),
     }
+    config.update(_admin_oidc_config(values, deployment))
+    return config
