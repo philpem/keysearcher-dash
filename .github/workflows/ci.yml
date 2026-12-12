@@ -31,12 +31,12 @@ jobs:
       KEYSEARCHER_NODE_CREDENTIAL_PEPPER: continuous-integration-pepper-only
       KEYSEARCHER_TRUSTED_HOSTS: localhost
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Read pinned verifier revision
         id: verifier-revision
         run: echo "sha=$(git rev-parse HEAD:vendor/keysearcher)" >> "$GITHUB_OUTPUT"
       - name: Check out pinned verifier
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: philpem/keysearcher
           ref: ${{ steps.verifier-revision.outputs.sha }}
@@ -98,12 +98,12 @@ jobs:
     outputs:
       image: ${{ steps.image.outputs.reference }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Read pinned verifier revision
         id: verifier-revision
         run: echo "sha=$(git rev-parse HEAD:vendor/keysearcher)" >> "$GITHUB_OUTPUT"
       - name: Check out pinned verifier
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: philpem/keysearcher
           ref: ${{ steps.verifier-revision.outputs.sha }}
@@ -141,7 +141,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Prepare authenticated SSH client
         env:
           DEPLOY_PRIVATE_KEY: ${{ secrets.DEPLOY_PRIVATE_KEY }}
