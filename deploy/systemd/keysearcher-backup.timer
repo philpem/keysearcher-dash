@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily encrypted keysearcher PostgreSQL backup
+
+[Timer]
+OnCalendar=*-*-* 03:15:00 UTC
+RandomizedDelaySec=30m
+Persistent=true
+Unit=keysearcher-backup.service
+
+[Install]
+WantedBy=timers.target

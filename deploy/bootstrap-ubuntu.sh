@@ -24,7 +24,7 @@ esac
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install --yes ca-certificates curl unattended-upgrades
+apt-get install --yes ca-certificates curl sudo unattended-upgrades
 install -m 0755 -d /etc/apt/keyrings
 curl --fail --silent --show-error --location \
     https://download.docker.com/linux/ubuntu/gpg \
@@ -52,7 +52,7 @@ apt-get install --yes docker-ce docker-ce-cli containerd.io \
 if ! id "$deploy_user" >/dev/null 2>&1; then
     useradd --create-home --shell /bin/bash "$deploy_user"
 fi
-usermod --append --groups docker "$deploy_user"
+usermod --append --groups docker,sudo "$deploy_user"
 deploy_home=$(getent passwd "$deploy_user" | cut -d: -f6)
 install -d -m 0700 -o "$deploy_user" -g "$deploy_user" "$deploy_home/.ssh"
 printf '%s\n' "$DEPLOY_PUBLIC_KEY" \
@@ -62,6 +62,10 @@ chmod 0600 "$deploy_home/.ssh/authorized_keys"
 install -d -m 0750 -o "$deploy_user" -g "$deploy_user" "$deployment_dir"
 install -d -m 0700 -o "$deploy_user" -g "$deploy_user" \
     "$deployment_dir/backups"
+printf '%s ALL=(ALL) NOPASSWD: ALL\n' "$deploy_user" \
+    >/etc/sudoers.d/keysearcher-deploy
+chmod 0440 /etc/sudoers.d/keysearcher-deploy
+visudo --check --file=/etc/sudoers.d/keysearcher-deploy
 
 cat >/etc/ssh/sshd_config.d/60-keysearcher.conf <<EOF
 PasswordAuthentication no

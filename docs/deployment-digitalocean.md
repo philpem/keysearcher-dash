@@ -5,9 +5,9 @@ for a release engineer familiar with SSH, DNS and the DigitalOcean control panel
 no knowledge of the application internals is assumed.
 
 Do not use this procedure for the recovery campaign until the staging rehearsal
-at the end has passed, including an off-host backup and isolated restore. The
-checked-in backup command currently creates and verifies a local logical backup;
-copying it to encrypted object storage is still a release blocker.
+at the end has passed, including an encrypted off-host backup and isolated
+restore. A backup that has not passed `restore-test.sh` is not accepted evidence
+of recoverability.
 
 ## Values worksheet
 
@@ -22,6 +22,10 @@ Record these values in the team's secret record before starting:
 | `DEPLOY_PRIVATE_KEY` | Matching private key, stored only in GitHub |
 | `CADDY_EMAIL` | Certificate-expiry contact address |
 | `GHCR_USER` / `GHCR_TOKEN` | Read-only package credential for the Droplet |
+| `RESTIC_REPOSITORY` | Spaces URL ending in the dedicated backup prefix |
+| `RESTIC_PASSWORD` | Independent encryption secret held in the secret record |
+| `SPACES_ACCESS_KEY_ID` | Key restricted to the backup Space |
+| `SPACES_SECRET_ACCESS_KEY` | Matching Spaces secret |
 
 Generate a dedicated deployment key with `ssh-keygen -t ed25519 -f
 keysearcher-deploy`. Do not reuse a personal SSH key.
@@ -56,7 +60,9 @@ sudo env DEPLOY_PUBLIC_KEY='ssh-ed25519 AAAA... keysearcher-deploy' \
 
 The script installs Docker Engine and the Compose plugin from Docker's signed Apt
 repository, creates `keysearcher-deploy`, disables password and root SSH login,
-and prepares `/srv/keysearcher`. This follows Docker's supported
+and prepares `/srv/keysearcher`. The account has Docker and passwordless sudo
+access and is therefore a host-administrator identity; protect its key
+accordingly. This follows Docker's supported
 [Ubuntu repository installation](https://docs.docker.com/engine/install/ubuntu/),
 not the convenience installation script.
 
@@ -85,6 +91,12 @@ chmod 0600 /srv/keysearcher/.env
 Use only hexadecimal for `POSTGRES_PASSWORD`; it is interpolated into a database
 URL. Never commit `.env`, paste it into an issue, or include it in diagnostic
 output.
+
+Create a private DigitalOcean Space in the chosen region and a restricted access
+key for that Space. Set `RESTIC_REPOSITORY` in the form
+`s3:https://REGION.digitaloceanspaces.com/BUCKET/keysearcher`; Restic encrypts all
+repository contents with `RESTIC_PASSWORD` before upload. Store that password
+separately from the Droplet—losing it makes the backups unrecoverable.
 
 While the GHCR package is private, create a fine-grained token that can only read
 the package, then authenticate once on the Droplet:
@@ -140,6 +152,41 @@ public listener on port 5432. Caddy obtains and renews the certificate
 automatically when DNS is correct and ports 80/443 are reachable; see the
 [Caddy automatic HTTPS documentation](https://caddyserver.com/docs/automatic-https).
 
+Immediately after the first deployment, initialize the empty encrypted backup
+repository and create the first snapshot:
+
+```sh
+cd /srv/keysearcher
+KEYSEARCHER_IMAGE=$(cat current-image) \
+KEYSEARCHER_HOST_UID=$(id -u) KEYSEARCHER_HOST_GID=$(id -g) \
+  docker compose --profile maintenance \
+  --env-file .env -f compose.production.yaml run --rm backup init
+./deploy/backup.sh
+./deploy/restore-test.sh
+```
+
+`backup.sh` must report both a local dump and a Restic snapshot.
+`restore-test.sh` downloads the newest snapshot, creates a network-isolated
+disposable PostgreSQL container and volume, restores with errors fatal, prints
+row counts for the critical tables, and removes the disposable resources. Do not
+start a test campaign until both commands pass.
+
+Install and start the checked-in daily timer:
+
+```sh
+sudo install -m 0644 deploy/systemd/keysearcher-backup.service \
+  /etc/systemd/system/
+sudo install -m 0644 deploy/systemd/keysearcher-backup.timer \
+  /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now keysearcher-backup.timer
+systemctl list-timers keysearcher-backup.timer
+```
+
+Configure an external alert for a missing daily Restic snapshot. A failed unit is
+also visible with `systemctl status keysearcher-backup.service` and
+`journalctl -u keysearcher-backup.service`.
+
 Create and run a bounded known-key test campaign before any recovery campaign.
 Confirm that a real worker registers over HTTPS, completes work, reports the known
 candidate privately, and appears on the public dashboard only after accepted
@@ -164,17 +211,18 @@ application failure.
 
 ## 7. Backup and recovery gate
 
-Run a local logical backup with:
+Run an encrypted off-host logical backup with:
 
 ```sh
 /srv/keysearcher/deploy/backup.sh
 gzip -t /srv/keysearcher/backups/keysearcher-*.sql.gz
+/srv/keysearcher/deploy/restore-test.sh
 ```
 
-Before production, add encrypted transfer of each backup to a separately
-credentialed DigitalOcean Spaces bucket, alert on failure, and schedule it at
-least daily. Quarterly and immediately before the recovery campaign, restore the
-newest object into an isolated PostgreSQL instance and compare campaign, node,
+The backup command verifies the dump, uploads it with Restic, and retains 14
+daily, 8 weekly and 12 monthly snapshots. The checked-in systemd timer runs it
+daily; alert on a missing snapshot or non-zero unit exit. Quarterly and immediately before the
+recovery campaign, run the isolated restore test and review its campaign, node,
 work-unit, candidate and validation-event counts. Droplet snapshots are useful
 whole-host recovery, but do not replace this logical, off-host, restore-tested
 backup.
@@ -188,7 +236,7 @@ intervention:
 - first deployment and automatic second deployment;
 - TLS, trusted-host rejection and security headers;
 - Campaigns A and B with CPU workers;
-- local backup, encrypted off-host copy and isolated restore;
+- encrypted off-host backup and isolated restore;
 - application rollback by digest; and
 - host replacement using the recorded image and restored database.
 

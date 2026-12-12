@@ -8,9 +8,14 @@ backup_dir=${KEYSEARCHER_BACKUP_DIR:-/srv/keysearcher/backups}
 compose_file="$deployment_dir/compose.production.yaml"
 environment_file="$deployment_dir/.env"
 retention_days=${KEYSEARCHER_BACKUP_RETENTION_DAYS:-14}
+current_image_file="$deployment_dir/current-image"
 
 if [ ! -r "$environment_file" ]; then
     echo "backup: cannot read $environment_file" >&2
+    exit 1
+fi
+if [ ! -r "$current_image_file" ]; then
+    echo "backup: no deployed image is recorded in $current_image_file" >&2
     exit 1
 fi
 if [ -z "$backup_dir" ] || [ "$backup_dir" = "/" ]; then
@@ -23,6 +28,11 @@ case "$retention_days" in
         exit 1
         ;;
 esac
+KEYSEARCHER_IMAGE=$(cat "$current_image_file")
+export KEYSEARCHER_IMAGE
+KEYSEARCHER_HOST_UID=$(id -u)
+KEYSEARCHER_HOST_GID=$(id -g)
+export KEYSEARCHER_HOST_UID KEYSEARCHER_HOST_GID
 
 umask 077
 mkdir -p "$backup_dir"
@@ -50,6 +60,16 @@ gzip -t "$temporary_gzip"
 mv "$temporary_gzip" "$destination"
 rm -f "$temporary_sql"
 sha256sum "$destination" >"$destination.sha256"
+
+backup_name=$(basename "$destination")
+docker compose --profile maintenance --env-file "$environment_file" \
+    -f "$compose_file" run --rm backup \
+    backup --tag keysearcher-database "/backups/$backup_name"
+docker compose --profile maintenance --env-file "$environment_file" \
+    -f "$compose_file" run --rm backup \
+    forget --tag keysearcher-database --keep-daily 14 --keep-weekly 8 \
+    --keep-monthly 12 --prune
+
 find "$backup_dir" -type f -name 'keysearcher-*.sql.gz*' \
     -mtime "+$retention_days" -delete
 trap - EXIT HUP INT TERM

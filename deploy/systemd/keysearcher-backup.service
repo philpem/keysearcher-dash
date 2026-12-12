@@ -1,0 +1,14 @@
+[Unit]
+Description=Encrypted keysearcher PostgreSQL backup
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+User=keysearcher-deploy
+Group=keysearcher-deploy
+Environment=KEYSEARCHER_DEPLOY_DIR=/srv/keysearcher
+ExecStart=/srv/keysearcher/deploy/backup.sh
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
