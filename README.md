@@ -54,6 +54,12 @@ database. Set `KEYSEARCHER_DATABASE_URL` to that test database before running
 pytest; the fixture clears its application tables between tests. Never point the
 test suite at a development or production database.
 
+CI also builds the pinned C++ client and runs it over loopback against the real
+Flask and PostgreSQL stack. To include that interoperability test locally, build
+the submodule with `KEYSEARCHER_BUILD_WORKER=ON` and set
+`KEYSEARCHER_WORKER_BINARY` to the resulting `keysearcher_worker` executable.
+The test skips when that variable is absent.
+
 The application exposes `/health/live` for process liveness and `/health/ready`
 for database readiness. Neither endpoint returns configuration or exception
 details.

@@ -49,13 +49,17 @@ jobs:
         run: python -m pip install uv==0.12.1
       - name: Install dependencies
         run: uv sync --frozen
-      - name: Build reference verifier
+      - name: Install worker build dependencies
+        run: >-
+          sudo apt-get update && sudo apt-get install --yes
+          libcurl4-openssl-dev libsqlite3-dev
+      - name: Build reference verifier and worker
         run: |
           cmake -S vendor/keysearcher -B vendor/keysearcher/build \
             -DKEYSEARCHER_WARNINGS_AS_ERRORS=ON -DBUILD_TESTING=OFF \
-            -DKEYSEARCHER_BUILD_WORKER=OFF
+            -DKEYSEARCHER_BUILD_WORKER=ON
           cmake --build vendor/keysearcher/build \
-            --target keysearcher_reference_shared --parallel
+            --target keysearcher_reference_shared keysearcher_worker --parallel
       - name: Lint
         run: uv run ruff check .
       - name: Check formatting
@@ -88,6 +92,8 @@ jobs:
       - name: Check migration drift
         run: uv run alembic check
       - name: Test
+        env:
+          KEYSEARCHER_WORKER_BINARY: ${{ github.workspace }}/vendor/keysearcher/build/keysearcher_worker
         run: uv run pytest
       - name: Build container
         run: docker build --tag keysearcher-dash:test .
