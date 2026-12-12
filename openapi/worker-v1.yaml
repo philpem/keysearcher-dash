@@ -1,0 +1,149 @@
+openapi: 3.1.1
+info:
+  title: Keysearcher Worker API
+  version: 1.0.0-draft
+  description: >-
+    Versioned outbound-only protocol used by anonymous CMD05 workers. UUIDs name
+    resources but never authorize access; every request after registration uses
+    the node bearer credential.
+servers:
+  - url: https://keysearch.example.invalid/api/worker/v1
+paths:
+  /nodes:
+    post:
+      operationId: registerNode
+      summary: Register or idempotently recover one client-generated node identity
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NodeRegistration"
+      responses:
+        "201":
+          description: Node registered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Node"
+        "200":
+          description: Identical registration retry accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Node"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/InvalidRequest"
+  /nodes/{node_id}:
+    get:
+      operationId: getNode
+      summary: Read the authenticated node's registration state
+      security:
+        - nodeBearer: []
+      parameters:
+        - $ref: "#/components/parameters/NodeId"
+      responses:
+        "200":
+          description: Authenticated node
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Node"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+components:
+  securitySchemes:
+    nodeBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: 256-bit base64url node credential
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        format: uuid
+    NodeId:
+      name: node_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  schemas:
+    NodeRegistration:
+      type: object
+      additionalProperties: false
+      required: [node_id, credential]
+      properties:
+        node_id:
+          type: string
+          format: uuid
+        credential:
+          type: string
+          pattern: "^[A-Za-z0-9_-]{43}$"
+          description: Base64url encoding of 32 random bytes without padding.
+    Node:
+      type: object
+      additionalProperties: false
+      required: [node_id, registered_at, revoked]
+      properties:
+        node_id:
+          type: string
+          format: uuid
+        registered_at:
+          type: string
+          format: date-time
+        revoked:
+          type: boolean
+    Problem:
+      type: object
+      additionalProperties: false
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        code:
+          type: string
+        detail:
+          type: string
+  responses:
+    Conflict:
+      description: Idempotency identifier was reused with different content
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    InvalidRequest:
+      description: Request schema or semantic validation failed
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Unauthorized:
+      description: Node credential is absent, invalid, or revoked
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    NotFound:
+      description: Resource does not exist or is not visible to this principal
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"

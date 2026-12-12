@@ -1,0 +1,68 @@
+"""Validated environment configuration for the control plane.
+
+Configuration names are centralized here so development, tests, containers and
+deployment do not independently reinterpret environment variables. Missing
+security-sensitive values fail during process startup with actionable messages.
+"""
+
+import os
+from collections.abc import Mapping
+from typing import Any
+
+
+class ConfigurationError(RuntimeError):
+    """Raised when required process configuration is absent or inconsistent."""
+
+
+def _required(environment: Mapping[str, str], name: str) -> str:
+    value = environment.get(name, "").strip()
+    if not value:
+        raise ConfigurationError(f"required environment variable {name} is not set")
+    return value
+
+
+def _trusted_hosts(environment: Mapping[str, str], deployment: str) -> list[str]:
+    raw_hosts = environment.get("KEYSEARCHER_TRUSTED_HOSTS", "")
+    hosts = [host.strip() for host in raw_hosts.split(",") if host.strip()]
+    if hosts:
+        return hosts
+    if deployment == "development":
+        return ["localhost", "127.0.0.1"]
+    raise ConfigurationError(
+        "KEYSEARCHER_TRUSTED_HOSTS must list the accepted HTTP host names"
+    )
+
+
+def _secret_key(environment: Mapping[str, str], deployment: str) -> str:
+    secret_key = _required(environment, "KEYSEARCHER_SECRET_KEY")
+    if deployment == "production" and len(secret_key) < 32:
+        raise ConfigurationError(
+            "KEYSEARCHER_SECRET_KEY must contain at least 32 characters in production"
+        )
+    return secret_key
+
+
+def load_config(environment: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """Translate process environment into Flask configuration.
+
+    `KEYSEARCHER_DEPLOYMENT` is either `development`, `testing`, or `production`.
+    Cookie security remains enabled outside explicit local development.
+    """
+
+    values = os.environ if environment is None else environment
+    deployment = values.get("KEYSEARCHER_DEPLOYMENT", "development").strip()
+    if deployment not in {"development", "testing", "production"}:
+        raise ConfigurationError(
+            "KEYSEARCHER_DEPLOYMENT must be development, testing, or production"
+        )
+
+    return {
+        "DEPLOYMENT": deployment,
+        "DATABASE_URL": _required(values, "KEYSEARCHER_DATABASE_URL"),
+        "SECRET_KEY": _secret_key(values, deployment),
+        "TRUSTED_HOSTS": _trusted_hosts(values, deployment),
+        "MAX_CONTENT_LENGTH": 64 * 1024,
+        "SESSION_COOKIE_HTTPONLY": True,
+        "SESSION_COOKIE_SAMESITE": "Lax",
+        "SESSION_COOKIE_SECURE": deployment != "development",
+    }

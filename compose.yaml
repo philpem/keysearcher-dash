@@ -1,0 +1,22 @@
+services:
+  database:
+    image: postgres:18.7-alpine3.24
+    environment:
+      POSTGRES_DB: keysearcher
+      POSTGRES_USER: keysearcher
+      POSTGRES_PASSWORD: keysearcher-dev
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      # PostgreSQL 18 stores clusters in a major-version subdirectory so an
+      # in-place pg_upgrade can link files without crossing a mount boundary.
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keysearcher -d keysearcher"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
