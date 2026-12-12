@@ -1,15 +1,19 @@
-"""End-to-end contract test using the pinned production C++ worker.
+"""End-to-end contract test using the real worker and isolated fault simulator.
 
 The ordinary API tests deliberately drive HTTP with Flask's test client so they
 can isolate protocol and integrity-policy cases. This harness covers the boundary
 that those tests cannot: real libcurl requests, durable SQLite identity, worker
 JSON parsing, the CPU search backend and server persistence in one known-key run.
-CI supplies the worker binary built from the pinned client submodule. Local runs
-skip the test unless ``KEYSEARCHER_WORKER_BINARY`` names a binary.
+It then proves that a separate API-only process cannot replace that canonical
+evidence with a false negative. CI supplies the worker binary built from the
+pinned client submodule. Local runs skip the test unless
+``KEYSEARCHER_WORKER_BINARY`` names a binary.
 """
 
+import json
 import os
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -23,6 +27,8 @@ from keysearcher_dash.models import (
     CandidateReport,
     CompletionResult,
     Executor,
+    ReputationProfile,
+    ValidationEvent,
     WorkUnit,
 )
 
@@ -68,10 +74,27 @@ def _run_worker(worker: Path, server_url: str, state_path: Path, *options: str) 
     return result.stdout
 
 
-def test_pinned_cpu_worker_finds_and_persists_known_key(
-    postgres_app, tmp_path: Path
-) -> None:
-    """Exercise registration, trust, allocation, search and accepted completion."""
+def _run_false_negative_simulator(server_url: str) -> dict[str, str]:
+    """Run the isolated API simulator and return its public transcript."""
+
+    simulator = Path(__file__).parent / "support" / "api_worker_simulator.py"
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, str(simulator), "--server", server_url],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, (
+        f"simulator exited with {result.returncode}\n"
+        f"stdout:\n{result.stdout}\n"
+        f"stderr:\n{result.stderr}"
+    )
+    return json.loads(result.stdout)
+
+
+def test_real_worker_and_false_negative_simulator(postgres_app, tmp_path: Path) -> None:
+    """Accept a real match, then reject and audit a simulated false negative."""
 
     worker = _worker_binary()
     runner = postgres_app.test_cli_runner()
@@ -121,6 +144,9 @@ def test_pinned_cpu_worker_finds_and_persists_known_key(
 
         search_output = _run_worker(worker, server_url, state_path)
         assert "found 1" in search_output
+        simulator_transcript = _run_false_negative_simulator(server_url)
+        assert simulator_transcript["accepted"] == "false"
+        assert simulator_transcript["validation_state"] == "validated"
     finally:
         server.shutdown()
         server.server_close()
@@ -132,16 +158,30 @@ def test_pinned_cpu_worker_finds_and_persists_known_key(
             select(Campaign).where(Campaign.slug == "real-worker")
         )
         report = database.session.scalar(select(CandidateReport))
-        completion = database.session.scalar(select(CompletionResult))
+        completions = database.session.scalars(select(CompletionResult)).all()
         work_unit = database.session.scalar(select(WorkUnit))
+        simulator_profile = database.session.scalar(
+            select(ReputationProfile).where(
+                ReputationProfile.worker_version == "fault-simulator/1"
+            )
+        )
+        event_types = set(database.session.scalars(select(ValidationEvent.event_type)))
         assert campaign is not None
         assert report is not None
-        assert completion is not None
         assert work_unit is not None
+        assert simulator_profile is not None
+        assert len(completions) == 2
+        trusted_completion = next(item for item in completions if item.accepted)
+        false_completion = next(item for item in completions if not item.accepted)
         assert report.candidate_key == KNOWN_CANDIDATE
         assert report.verification_state == "verified"
         assert report.disclosed_at is None
-        assert completion.outcome == "candidate_reported"
-        assert completion.accepted is True
+        assert trusted_completion.outcome == "candidate_reported"
+        assert false_completion.outcome == "not_found"
         assert work_unit.validation_state == "validated"
         assert campaign.validated_candidates == work_unit.candidate_count
+        assert simulator_profile.state == "reset"
+        assert simulator_profile.successful_validations == 0
+        assert simulator_profile.failed_validations == 1
+        assert "qualification_mismatch" in event_types
+        assert "reputation_reset" in event_types
