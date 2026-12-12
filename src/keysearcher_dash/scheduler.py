@@ -8,7 +8,7 @@ or allocated-candidate counters a second time.
 
 import datetime as dt
 
-from sqlalchemy import and_, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from keysearcher_dash.integrity import needs_qualification, reputation_profile
@@ -219,6 +219,24 @@ def _lease_assignment(
     )
     executor.last_seen_at = now
     session.add(assignment)
+    # Flush the new lease before projecting concurrency. The campaign lock
+    # serializes allocators, and this separate statement sees both the current
+    # transaction's assignment and every allocator committed before the lock was
+    # acquired.
+    session.flush()
+    active_assignments = session.scalar(
+        select(func.count(Assignment.id))
+        .join(WorkUnit, WorkUnit.id == Assignment.work_unit_id)
+        .where(
+            WorkUnit.campaign_id == work_unit.campaign_id,
+            Assignment.state == "leased",
+        )
+    )
+    # active_assignments already includes the assignment flushed above.
+    work_unit.campaign.peak_active_workers = max(
+        work_unit.campaign.peak_active_workers,
+        active_assignments or 0,
+    )
     session.flush()
     return assignment
 

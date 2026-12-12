@@ -201,6 +201,11 @@ def test_trusted_cpu_vertical_slice_and_candidate_privacy(postgres_app) -> None:
     assignment = work.json["assignment"]
     assert assignment["first_group"] == KNOWN_GROUP
     assert assignment["end_group"] == KNOWN_GROUP + 1
+    working_page = client.get("/")
+    assert b"Active workers</dt><dd>1" in working_page.data
+    assert b"Highest active workers</dt><dd>1" in working_page.data
+    assert b"Contributing nodes</dt><dd>0" in working_page.data
+    assert node_id[:8].encode() not in working_page.data
 
     candidate = client.post(
         f"/api/worker/v1/nodes/{node_id}/assignments/"
@@ -236,6 +241,11 @@ def test_trusted_cpu_vertical_slice_and_candidate_privacy(postgres_app) -> None:
 
     page = client.get("/")
     assert b"Contributing nodes</dt><dd>1" in page.data
+    assert b"Active workers</dt><dd>0" in page.data
+    assert b"Highest active workers</dt><dd>1" in page.data
+    redacted_node = f"{node_id[:8]}…{node_id[-4:]}".encode()
+    assert redacted_node in page.data
+    assert str(assignment["candidate_count"]).encode() in page.data
     assert b"yes (withheld)" in page.data
     assert KNOWN_CANDIDATE.encode() not in page.data
 
@@ -342,6 +352,17 @@ def test_concurrent_work_requests_allocate_disjoint_intervals(postgres_app) -> N
         for response in responses
     )
     assert intervals[0][1] <= intervals[1][0]
+    with postgres_app.app_context():
+        campaign = database.session.scalar(
+            select(Campaign).where(Campaign.slug == "concurrent-allocation")
+        )
+        assert campaign is not None
+        assert campaign.peak_active_workers == 2
+    with postgres_app.test_client() as client:
+        page = client.get("/")
+        assert b"Active workers</dt><dd>2" in page.data
+        assert b"Highest active workers</dt><dd>2" in page.data
+        assert b"Contributing nodes</dt><dd>0" in page.data
     repeated = _request_one_work(postgres_app, first_identity)
     assert repeated.status_code == 201
     assert (

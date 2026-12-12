@@ -48,6 +48,9 @@ class Campaign(Base):
         CheckConstraint(
             "shard_candidate_target > 0", name="campaign_shard_target_positive"
         ),
+        CheckConstraint(
+            "peak_active_workers >= 0", name="campaign_peak_workers_nonnegative"
+        ),
         Index(
             "uq_campaign_one_active",
             "state",
@@ -78,6 +81,7 @@ class Campaign(Base):
     current_group: Mapped[int | None] = mapped_column(BigInteger)
     allocated_candidates: Mapped[int] = mapped_column(BigInteger, default=0)
     validated_candidates: Mapped[int] = mapped_column(BigInteger, default=0)
+    peak_active_workers: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: dt.datetime.now(dt.UTC)
     )

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width">
+    <title>CMD05 key search</title>
+  </head>
+  <body>
+    <main>
+      <h1>{{ campaign.display_name }}</h1>
+      <dl>
+        <dt>State</dt><dd>{{ campaign.state }}</dd>
+        <dt>Validated candidates</dt><dd>{{ campaign.validated_candidates }} / {{ total }}</dd>
+        <dt>Progress</dt><dd>{{ "%.6f"|format(progress) }}%</dd>
+        <dt>Verified candidate</dt><dd>{{ "yes (withheld)" if found else "not yet" }}</dd>
+        <dt>Active workers</dt><dd>{{ active_workers }}</dd>
+        <dt>Highest active workers</dt><dd>{{ peak_active_workers }}</dd>
+        <dt>Contributing nodes</dt><dd>{{ contributors|length }}</dd>
+      </dl>
+
+      <h2>Contributors</h2>
+      {% if contributors %}
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Node</th>
+            <th scope="col">Accepted assignments</th>
+            <th scope="col">Candidates tested</th>
+            <th scope="col">Last accepted result</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for contributor in contributors %}
+          <tr>
+            <th scope="row">{{ contributor.display_name }}</th>
+            <td>{{ contributor.accepted_assignments }}</td>
+            <td>{{ contributor.accepted_candidates }}</td>
+            <td><time datetime="{{ contributor.last_result_at.isoformat() }}">{{ contributor.last_result_at.isoformat() }}</time></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p>No accepted contributions yet.</p>
+      {% endif %}
+    </main>
+  </body>
+</html>

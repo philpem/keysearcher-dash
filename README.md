@@ -7,6 +7,12 @@ durable lease recovery, immutable traversal schedules, private server-side
 candidate verification, trusted completion accounting and a disclosure-safe
 public status page.
 
+The public page shows exact validated progress, current and historical-peak
+active executors, and accepted contributor effort. A node is omitted until its
+first accepted result. Opt-in public names are displayed when configured;
+otherwise only the first eight and last four characters of its UUID are shown.
+Candidate key bytes remain withheld.
+
 ## Local setup
 
 Python 3.12, [uv](https://docs.astral.sh/uv/), Docker and the Docker Compose
