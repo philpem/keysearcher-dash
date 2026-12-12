@@ -1,12 +1,14 @@
-"""Small authenticated-by-shell administration surface for early campaigns.
+"""Audited, authenticated-by-SSH administration surface.
 
-Campaign lifecycle and trust changes remain explicit CLI operations until the
-administrator web security boundary is implemented. Commands validate complete
-state transitions and commit atomically; operators never need to edit tables.
+Campaign lifecycle, trust and candidate disclosure are explicit CLI operations.
+Commands validate complete state transitions and commit atomically; inspection
+commands expose provenance but never credentials, so operators need no direct
+database access.
 """
 
 import json
 import secrets
+import unicodedata
 import uuid
 
 import click
@@ -22,6 +24,7 @@ from keysearcher_dash.models import (
     CandidateReport,
     Executor,
     Node,
+    ValidationEvent,
     WorkUnit,
 )
 from keysearcher_dash.reference import CANONICAL_GROUP_COUNT, reference_verifier
@@ -55,6 +58,80 @@ def _candidate_campaign(
         .join(Campaign, Campaign.id == WorkUnit.campaign_id)
         .where(CandidateReport.id == report_id)
     ).one_or_none()
+
+
+def _record_administrative_event(
+    event_type: str,
+    target_id: uuid.UUID,
+    detail: dict[str, object] | None = None,
+) -> None:
+    """Append one consistently encoded administrative audit record."""
+
+    database.session.add(
+        AdministrativeEvent(
+            event_type=event_type,
+            target_id=target_id,
+            detail=json.dumps(detail or {}, sort_keys=True, separators=(",", ":")),
+        )
+    )
+
+
+def _terminal_field(value: str) -> str:
+    """Make an untrusted value safe for one field in terminal table output.
+
+    Worker versions and future node names originate outside the administrative
+    trust boundary. Replacing Unicode control characters prevents them from
+    adding rows, changing columns or emitting terminal escape sequences.
+    """
+
+    return "".join(
+        character if not unicodedata.category(character).startswith("C") else " "
+        for character in value
+    )
+
+
+def _locked_campaign(slug: str) -> Campaign:
+    """Return a campaign under a row lock or fail with an operator-safe error."""
+
+    campaign = database.session.scalar(
+        select(Campaign).where(Campaign.slug == slug).with_for_update()
+    )
+    if campaign is None:
+        raise click.ClickException(f"campaign does not exist: {slug}")
+    return campaign
+
+
+def _transition_campaign(
+    slug: str,
+    permitted_states: set[str],
+    new_state: str,
+    event_type: str,
+) -> Campaign:
+    """Apply and audit one ordinary campaign lifecycle transition."""
+
+    campaign = _locked_campaign(slug)
+    if campaign.state == new_state:
+        return campaign
+    if campaign.state not in permitted_states:
+        permitted = ", ".join(sorted(permitted_states))
+        raise click.ClickException(
+            f"campaign must be in one of [{permitted}], not {campaign.state}"
+        )
+    if new_state == "active":
+        active = database.session.scalar(
+            select(Campaign).where(Campaign.state == "active").with_for_update()
+        )
+        if active is not None:
+            raise click.ClickException(f"campaign is already active: {active.slug}")
+    previous_state = campaign.state
+    campaign.state = new_state
+    _record_administrative_event(
+        event_type,
+        campaign.id,
+        {"previous_state": previous_state, "new_state": new_state},
+    )
+    database.session.commit()
+    return campaign
 
 
 def init_commands(app: Flask) -> None:
@@ -125,6 +202,12 @@ def init_commands(app: Flask) -> None:
             shard_candidate_target=shard_candidates,
         )
         database.session.add(campaign)
+        database.session.flush()
+        _record_administrative_event(
+            "campaign_created",
+            campaign.id,
+            {"slug": campaign.slug, "kind": campaign.kind},
+        )
         database.session.commit()
         click.echo(
             f"created {campaign.id} with "
@@ -141,6 +224,9 @@ def init_commands(app: Flask) -> None:
         )
         if campaign is None:
             raise click.ClickException(f"campaign does not exist: {slug}")
+        if campaign.state == "active":
+            click.echo(f"campaign already active: {campaign.id}")
+            return
         if campaign.state != "draft":
             raise click.ClickException("only a draft campaign can be activated")
         active = database.session.scalar(
@@ -170,26 +256,126 @@ def init_commands(app: Flask) -> None:
         campaign.current_shard_order = 0
         campaign.current_group = schedule.shards[0].first_group
         campaign.state = "active"
+        _record_administrative_event(
+            "campaign_activated",
+            campaign.id,
+            {"schedule_hash": schedule.schedule_hash.hex()},
+        )
         database.session.commit()
         click.echo(f"activated {campaign.id}")
+
+    @app.cli.command("campaign-list")
+    def campaign_list() -> None:
+        """List campaigns and their authoritative coverage counters."""
+
+        campaigns = database.session.scalars(
+            select(Campaign).order_by(Campaign.created_at, Campaign.id)
+        ).all()
+        click.echo(
+            "slug\tstate\tkind\tallocated_candidates\tvalidated_candidates\t"
+            "peak_active_workers"
+        )
+        for campaign in campaigns:
+            click.echo(
+                f"{campaign.slug}\t{campaign.state}\t{campaign.kind}\t"
+                f"{campaign.allocated_candidates}\t"
+                f"{campaign.validated_candidates}\t{campaign.peak_active_workers}"
+            )
+
+    @app.cli.command("campaign-status")
+    @click.argument("slug")
+    def campaign_status(slug: str) -> None:
+        """Show immutable policy, cursor and coverage for one campaign."""
+
+        campaign = database.session.scalar(
+            select(Campaign).where(Campaign.slug == slug)
+        )
+        if campaign is None:
+            raise click.ClickException(f"campaign does not exist: {slug}")
+        values = {
+            "id": campaign.id,
+            "slug": campaign.slug,
+            "name": campaign.display_name,
+            "kind": campaign.kind,
+            "state": campaign.state,
+            "target": campaign.target.hex(),
+            "first_group": campaign.first_group,
+            "end_group": campaign.end_group,
+            "traversal_order": campaign.traversal_order,
+            "schedule_hash": (
+                campaign.schedule_hash.hex()
+                if campaign.schedule_hash is not None
+                else "not-activated"
+            ),
+            "current_shard_order": campaign.current_shard_order,
+            "current_group": campaign.current_group,
+            "allocated_candidates": campaign.allocated_candidates,
+            "validated_candidates": campaign.validated_candidates,
+            "peak_active_workers": campaign.peak_active_workers,
+            "completion_candidate_report_id": (
+                campaign.completion_candidate_report_id or "none"
+            ),
+        }
+        for name, value in values.items():
+            click.echo(f"{name}: {value}")
+
+    @app.cli.command("campaign-pause")
+    @click.argument("slug")
+    def campaign_pause(slug: str) -> None:
+        """Stop new allocation while preserving leases and late evidence."""
+
+        campaign = _transition_campaign(slug, {"active"}, "paused", "campaign_paused")
+        click.echo(f"paused {campaign.id}")
+
+    @app.cli.command("campaign-resume")
+    @click.argument("slug")
+    def campaign_resume(slug: str) -> None:
+        """Resume new allocation for one paused campaign."""
+
+        campaign = _transition_campaign(slug, {"paused"}, "active", "campaign_resumed")
+        click.echo(f"resumed {campaign.id}")
+
+    @app.cli.command("campaign-cancel")
+    @click.argument("slug")
+    def campaign_cancel(slug: str) -> None:
+        """Permanently stop new allocation without discarding late evidence."""
+
+        campaign = _transition_campaign(
+            slug, {"draft", "active", "paused"}, "cancelled", "campaign_cancelled"
+        )
+        click.echo(f"cancelled {campaign.id}")
 
     @app.cli.command("executor-trust")
     @click.argument("executor_id", type=click.UUID)
     def executor_trust(executor_id: uuid.UUID) -> None:
         """Mark one project-controlled executor as authoritative."""
 
-        executor = database.session.get(Executor, executor_id)
+        executor = database.session.get(Executor, executor_id, with_for_update=True)
         if executor is None:
             raise click.ClickException(f"executor does not exist: {executor_id}")
+        if executor.trusted:
+            click.echo(f"executor already trusted: {executor.id}")
+            return
         executor.trusted = True
-        database.session.add(
-            AdministrativeEvent(
-                event_type="executor_trusted",
-                target_id=executor.id,
-            )
-        )
+        _record_administrative_event("executor_trusted", executor.id)
         database.session.commit()
         click.echo(f"trusted {executor.id}")
+
+    @app.cli.command("executor-untrust")
+    @click.argument("executor_id", type=click.UUID)
+    def executor_untrust(executor_id: uuid.UUID) -> None:
+        """Remove authoritative status from one controlled executor."""
+
+        executor = database.session.get(Executor, executor_id, with_for_update=True)
+        if executor is None:
+            raise click.ClickException(f"executor does not exist: {executor_id}")
+        if not executor.trusted:
+            click.echo(f"executor already untrusted: {executor.id}")
+            return
+        executor.trusted = False
+        _record_administrative_event("executor_untrusted", executor.id)
+        database.session.commit()
+        click.echo(f"untrusted {executor.id}")
 
     @app.cli.command("campaign-complete")
     @click.argument("slug")
@@ -234,14 +420,10 @@ def init_commands(app: Flask) -> None:
 
         campaign.state = "completed"
         campaign.completion_candidate_report_id = candidate.id
-        database.session.add(
-            AdministrativeEvent(
-                event_type="campaign_completed",
-                target_id=campaign.id,
-                detail=json.dumps(
-                    {"candidate_report_id": str(candidate.id)}, sort_keys=True
-                ),
-            )
+        _record_administrative_event(
+            "campaign_completed",
+            campaign.id,
+            {"candidate_report_id": str(candidate.id)},
         )
         database.session.commit()
         click.echo(f"completed {campaign.id} with candidate report {candidate.id}")
@@ -271,63 +453,165 @@ def init_commands(app: Flask) -> None:
             return
 
         candidate.disclosed_at = app.config["TIME_PROVIDER"]()
-        database.session.add(
-            AdministrativeEvent(
-                event_type="candidate_disclosed",
-                target_id=candidate.id,
-                detail=json.dumps({"campaign_id": str(campaign.id)}, sort_keys=True),
-            )
+        _record_administrative_event(
+            "candidate_disclosed",
+            candidate.id,
+            {"campaign_id": str(campaign.id)},
         )
         database.session.commit()
         click.echo(f"disclosed candidate {candidate.id}")
 
     @app.cli.command("candidate-list")
     @click.option("--campaign", "campaign_slug", required=True)
-    def candidate_list(campaign_slug: str) -> None:
-        """List server-verified candidates for administrative review."""
+    @click.option(
+        "--all-reports",
+        is_flag=True,
+        help="Include invalid and outside-assignment reports.",
+    )
+    def candidate_list(campaign_slug: str, all_reports: bool) -> None:
+        """List candidate evidence with its node and executor provenance."""
 
         campaign_exists = database.session.scalar(
             select(Campaign.id).where(Campaign.slug == campaign_slug)
         )
         if campaign_exists is None:
             raise click.ClickException(f"campaign does not exist: {campaign_slug}")
-        candidates = database.session.execute(
-            select(CandidateReport)
+        query = (
+            select(CandidateReport, Node.id, Executor.id)
             .join(Assignment, Assignment.id == CandidateReport.assignment_id)
+            .join(Executor, Executor.id == Assignment.executor_id)
+            .join(Node, Node.id == Executor.node_id)
             .join(WorkUnit, WorkUnit.id == Assignment.work_unit_id)
             .join(Campaign, Campaign.id == WorkUnit.campaign_id)
-            .where(
-                Campaign.slug == campaign_slug,
-                CandidateReport.verification_state == "verified",
-            )
+            .where(Campaign.slug == campaign_slug)
             .order_by(CandidateReport.received_at, CandidateReport.id)
-        ).scalars()
+        )
+        if not all_reports:
+            query = query.where(CandidateReport.verification_state == "verified")
+        candidates = database.session.execute(query).all()
+        click.echo(
+            "report_id\tcandidate\tverification\tdisclosure\tnode_id\t"
+            "executor_id\treceived_at"
+        )
         candidate_count = 0
-        for candidate in candidates:
+        for candidate, node_id, executor_id in candidates:
             disclosure = (
                 candidate.disclosed_at.isoformat()
                 if candidate.disclosed_at is not None
                 else "withheld"
             )
-            click.echo(f"{candidate.id}  {candidate.candidate_key.hex()}  {disclosure}")
+            click.echo(
+                f"{candidate.id}\t{candidate.candidate_key.hex()}\t"
+                f"{candidate.verification_state}\t{disclosure}\t{node_id}\t"
+                f"{executor_id}\t{candidate.received_at.isoformat()}"
+            )
             candidate_count += 1
         if candidate_count == 0:
-            click.echo("no verified candidates")
+            click.echo(
+                "no candidate reports" if all_reports else "no verified candidates"
+            )
+
+    @app.cli.command("node-list")
+    def node_list() -> None:
+        """List node identity and contribution state without credentials."""
+
+        nodes = database.session.scalars(
+            select(Node).order_by(Node.registered_at, Node.id)
+        ).all()
+        click.echo(
+            "node_id\tpublic_name\tregistered_at\trevoked_at\tfirst_accepted_result_at"
+        )
+        for node in nodes:
+            accepted_at = (
+                node.first_accepted_result_at.isoformat()
+                if node.first_accepted_result_at
+                else "-"
+            )
+            public_name = _terminal_field(node.public_name) if node.public_name else "-"
+            click.echo(
+                f"{node.id}\t{public_name}\t"
+                f"{node.registered_at.isoformat()}\t"
+                f"{node.revoked_at.isoformat() if node.revoked_at else '-'}\t"
+                f"{accepted_at}"
+            )
+
+    @app.cli.command("executor-list")
+    @click.option("--node", "node_id", type=click.UUID)
+    def executor_list(node_id: uuid.UUID | None) -> None:
+        """List compute backends and their trust and benchmark state."""
+
+        query = select(Executor).order_by(Executor.registered_at, Executor.id)
+        if node_id is not None:
+            query = query.where(Executor.node_id == node_id)
+        executors = database.session.scalars(query).all()
+        click.echo(
+            "executor_id\tnode_id\tbackend\tworker_version\tmeasured_rate\t"
+            "trusted\tlast_seen_at"
+        )
+        for executor in executors:
+            click.echo(
+                f"{executor.id}\t{executor.node_id}\t{executor.backend_kind}\t"
+                f"{_terminal_field(executor.worker_version)}\t"
+                f"{executor.measured_rate or '-'}\t"
+                f"{str(executor.trusted).lower()}\t{executor.last_seen_at.isoformat()}"
+            )
+
+    @app.cli.command("administrative-event-list")
+    def administrative_event_list() -> None:
+        """List append-only administrator decisions in chronological order."""
+
+        events = database.session.scalars(
+            select(AdministrativeEvent).order_by(
+                AdministrativeEvent.created_at, AdministrativeEvent.id
+            )
+        ).all()
+        click.echo("created_at\tevent_type\ttarget_id\tdetail")
+        for event in events:
+            click.echo(
+                f"{event.created_at.isoformat()}\t{event.event_type}\t"
+                f"{event.target_id}\t{event.detail}"
+            )
+
+    @app.cli.command("validation-event-list")
+    @click.option("--campaign", "campaign_slug", required=True)
+    def validation_event_list(campaign_slug: str) -> None:
+        """List integrity-policy decisions for one campaign."""
+
+        campaign_exists = database.session.scalar(
+            select(Campaign.id).where(Campaign.slug == campaign_slug)
+        )
+        if campaign_exists is None:
+            raise click.ClickException(f"campaign does not exist: {campaign_slug}")
+        events = database.session.scalars(
+            select(ValidationEvent)
+            .join(WorkUnit, WorkUnit.id == ValidationEvent.work_unit_id)
+            .join(Campaign, Campaign.id == WorkUnit.campaign_id)
+            .where(Campaign.slug == campaign_slug)
+            .order_by(ValidationEvent.created_at, ValidationEvent.id)
+        ).all()
+        click.echo(
+            "created_at\tevent_type\twork_unit_id\tprevious_state\tnew_state\tdetail"
+        )
+        for event in events:
+            click.echo(
+                f"{event.created_at.isoformat()}\t{event.event_type}\t"
+                f"{event.work_unit_id}\t{event.previous_state}\t"
+                f"{event.new_state}\t{event.detail}"
+            )
 
     @app.cli.command("node-revoke")
     @click.argument("node_id", type=click.UUID)
     def node_revoke(node_id: uuid.UUID) -> None:
         """Revoke one anonymous node credential and record the decision."""
 
-        node = database.session.get(Node, node_id)
+        node = database.session.get(Node, node_id, with_for_update=True)
         if node is None:
             raise click.ClickException(f"node does not exist: {node_id}")
         if node.revoked_at is not None:
-            raise click.ClickException(f"node is already revoked: {node_id}")
+            click.echo(f"node is already revoked: {node_id}")
+            return
         node.revoked_at = app.config["TIME_PROVIDER"]()
-        database.session.add(
-            AdministrativeEvent(event_type="node_revoked", target_id=node.id)
-        )
+        _record_administrative_event("node_revoked", node.id)
         database.session.commit()
         click.echo(f"revoked {node.id}")
 

@@ -217,21 +217,6 @@ def test_trusted_cpu_vertical_slice_and_candidate_privacy(postgres_app) -> None:
     assert candidate.json["verification_state"] == "verified"
     candidate_report_id = candidate.json["candidate_report_id"]
 
-    postgres_app.config["ADMIN_OIDC_ENABLED"] = True
-    postgres_app.config["ADMIN_OIDC_ALLOWED_SUBJECTS"] = frozenset({"admin-subject"})
-    with client.session_transaction(
-        base_url="https://localhost/admin/"
-    ) as browser_session:
-        browser_session["admin_subject"] = "admin-subject"
-        browser_session["admin_display_name"] = "Project administrator"
-        browser_session["admin_csrf_token"] = "test-csrf-token"  # noqa: S105
-    admin_page = client.get("/admin/", base_url="https://localhost")
-    assert admin_page.status_code == 200
-    assert candidate_report_id.encode() in admin_page.data
-    assert KNOWN_CANDIDATE.encode() in admin_page.data
-    assert node_id.encode() in admin_page.data
-    assert executor_id.encode() in admin_page.data
-
     completed = client.post(
         f"/api/worker/v1/nodes/{node_id}/assignments/"
         f"{assignment['assignment_id']}/completion",
@@ -272,6 +257,8 @@ def test_trusted_cpu_vertical_slice_and_candidate_privacy(postgres_app) -> None:
     assert candidate_report_id in candidate_listing.output
     assert KNOWN_CANDIDATE in candidate_listing.output
     assert "withheld" in candidate_listing.output
+    assert node_id in candidate_listing.output
+    assert executor_id in candidate_listing.output
 
     completion_decision = runner.invoke(
         args=["campaign-complete", "known-key", candidate_report_id]

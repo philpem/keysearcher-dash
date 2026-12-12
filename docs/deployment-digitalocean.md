@@ -26,7 +26,6 @@ Record these values in the team's secret record before starting:
 | `RESTIC_PASSWORD` | Independent encryption secret held in the secret record |
 | `SPACES_ACCESS_KEY_ID` | Key restricted to the backup Space |
 | `SPACES_SECRET_ACCESS_KEY` | Matching Spaces secret |
-| `ADMIN_OIDC_*` | Optional Keycloak client and immutable allowed administrator subject |
 
 Generate a dedicated deployment key with `ssh-keygen -t ed25519 -f
 keysearcher-deploy`. Do not reuse a personal SSH key.
@@ -108,30 +107,23 @@ printf '%s' 'GHCR_TOKEN' | docker login ghcr.io --username 'GHCR_USER' --passwor
 
 The host pulls completed images only; it does not need either source repository.
 
-### Optional Keycloak administrator login
+Administration is performed over the restricted SSH connection with the checked-
+in wrapper. It selects the deployed image and application container, so operators
+do not need to reproduce Compose arguments or database configuration:
 
-The initial web administration page is read-only; audited state changes still use
-the Flask CLI over SSH. To enable login, create a confidential OpenID Connect
-client in the chosen Keycloak realm with Standard Flow enabled and this exact
-valid redirect URI:
-
-```text
-https://KEYSEARCHER_DOMAIN/admin/callback
+```sh
+cd /srv/keysearcher
+./deploy/admin.sh campaign-list
+./deploy/admin.sh campaign-status CAMPAIGN_SLUG
+./deploy/admin.sh executor-list
+./deploy/admin.sh candidate-list --campaign CAMPAIGN_SLUG --all-reports
+./deploy/admin.sh administrative-event-list
 ```
 
-Set all four `KEYSEARCHER_ADMIN_OIDC_*` values in `.env`. The metadata value is
-the realm discovery URL, normally
-`https://KEYCLOAK/realms/REALM/.well-known/openid-configuration`. The allowed
-subjects value is a comma-separated allowlist of immutable `sub` claims, not
-usernames or email addresses. For the initial single administrator, configure
-exactly one subject. If any one value is missing, or the production metadata URL
-is not HTTPS, the application refuses to start. Leave all four blank to keep the
-web admin surface disabled.
-
-After deployment, visit `https://KEYSEARCHER_DOMAIN/admin/`. An unauthenticated
-request redirects to Keycloak; an authenticated but unlisted identity receives
-HTTP 403. The application keeps only the subject and a display label in its
-eight-hour, `/admin`-scoped secure session. It does not retain provider tokens.
+Use `./deploy/admin.sh --help` to list commands and
+`./deploy/admin.sh COMMAND --help` for command-specific arguments. CLI access is
+equivalent to application administration: retain the SSH restriction to
+`ADMIN_CIDR`, and do not expose Docker or a shell through the public proxy.
 
 ## 4. Configure GitHub production deployment
 

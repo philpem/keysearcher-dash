@@ -13,10 +13,9 @@ first accepted result. Opt-in public names are displayed when configured;
 otherwise only the first eight and last four characters of its UUID are shown.
 Candidate key bytes remain withheld.
 
-An optional Keycloak-compatible OpenID Connect login protects the initial
-read-only `/admin/` page. Authorization uses an explicit allowlist of immutable
-provider subject identifiers. Shell CLI commands remain the only administrative
-mutation surface at this stage.
+Administration uses explicit, audited Flask CLI commands over SSH. The browser
+surface is public and read-only, avoiding a second administrator authentication
+and mutation boundary for the initial single-operator deployment.
 
 ## Local setup
 
@@ -71,12 +70,11 @@ details.
 
 Every response disables caching and carries restrictive content, framing,
 cross-origin, referrer, permission and transport-security policies. The worker
-API and administrator login also have bounded per-source fixed windows; worker
-traffic adds per-credential and anonymous-registration limits. These in-process
-limits are defense in depth and apply independently in each Gunicorn process;
-host and provider controls remain responsible for blocking sustained volumetric
-traffic. Production trusts one forwarded source/protocol hop because Compose
-exposes the application only to the Caddy container.
+API has bounded per-source, per-credential and anonymous-registration fixed
+windows. These in-process limits are defense in depth and apply independently in
+each Gunicorn process; host and provider controls remain responsible for blocking
+sustained volumetric traffic. Production trusts one forwarded source/protocol hop
+because Compose exposes the application only to the Caddy container.
 
 ## Create a bounded test campaign
 
@@ -156,14 +154,28 @@ correctly receive no work.
 Security-sensitive CLI operations are explicit and audited:
 
 ```sh
+uv run flask --app keysearcher_dash campaign-list
+uv run flask --app keysearcher_dash campaign-status CAMPAIGN_SLUG
+uv run flask --app keysearcher_dash campaign-pause CAMPAIGN_SLUG
+uv run flask --app keysearcher_dash campaign-resume CAMPAIGN_SLUG
+uv run flask --app keysearcher_dash campaign-cancel CAMPAIGN_SLUG
+uv run flask --app keysearcher_dash node-list
+uv run flask --app keysearcher_dash executor-list
 uv run flask --app keysearcher_dash executor-trust EXECUTOR_UUID
+uv run flask --app keysearcher_dash executor-untrust EXECUTOR_UUID
 uv run flask --app keysearcher_dash node-revoke NODE_UUID
 uv run flask --app keysearcher_dash candidate-list --campaign CAMPAIGN_SLUG
 uv run flask --app keysearcher_dash campaign-complete CAMPAIGN_SLUG CANDIDATE_REPORT_UUID
 uv run flask --app keysearcher_dash candidate-disclose CANDIDATE_REPORT_UUID
+uv run flask --app keysearcher_dash administrative-event-list
+uv run flask --app keysearcher_dash validation-event-list --campaign CAMPAIGN_SLUG
 ```
 
 Both candidate commands reject reports that failed the server's reference
 verification. They are safe to repeat with the same report: only the first state
 change creates an administrative audit event. Keep a candidate withheld until
 the recovery has been independently reviewed and publication is intended.
+
+On the production host, run the same command names through
+`/srv/keysearcher/deploy/admin.sh`; it selects the currently deployed immutable
+image and executes Flask inside the application container.

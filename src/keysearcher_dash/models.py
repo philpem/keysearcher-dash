@@ -404,8 +404,10 @@ class AdministrativeEvent(Base):
     __tablename__ = "administrative_event"
     __table_args__ = (
         CheckConstraint(
-            "event_type IN ('executor_trusted', 'node_revoked', "
-            "'campaign_completed', 'candidate_disclosed')",
+            "event_type IN ('campaign_created', 'campaign_activated', "
+            "'campaign_paused', 'campaign_resumed', 'campaign_cancelled', "
+            "'campaign_completed', 'candidate_disclosed', 'executor_trusted', "
+            "'executor_untrusted', 'node_revoked')",
             name="administrative_event_type_valid",
         ),
     )
