@@ -11,6 +11,7 @@ import pytest
 from flask import Flask, redirect
 
 from keysearcher_dash import create_app
+from keysearcher_dash.models import Base
 
 
 class FakeProvider:
@@ -45,8 +46,10 @@ def oidc_app(monkeypatch: pytest.MonkeyPatch) -> Flask:
     monkeypatch.setenv("KEYSEARCHER_ADMIN_OIDC_CLIENT_SECRET", "client-secret")
     monkeypatch.setenv("KEYSEARCHER_ADMIN_OIDC_ALLOWED_SUBJECTS", "admin-subject")
     application = create_app({"TESTING": True})
+    state = application.extensions["keysearcher_database"]
+    Base.metadata.create_all(state.engine)
     yield application
-    application.extensions["keysearcher_database"].engine.dispose()
+    state.engine.dispose()
 
 
 def test_disabled_admin_surface_is_not_exposed(client) -> None:

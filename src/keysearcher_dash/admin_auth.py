@@ -7,8 +7,11 @@ The first web milestone is intentionally read-only while shell administration
 remains the sole mutation surface.
 """
 
+import datetime as dt
 import secrets
+import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from functools import wraps
 
 from authlib.integrations.base_client.errors import OAuthError
@@ -25,8 +28,82 @@ from flask import (
     session,
     url_for,
 )
+from sqlalchemy import select
+
+from keysearcher_dash.database import database
+from keysearcher_dash.models import (
+    Assignment,
+    Campaign,
+    CandidateReport,
+    Executor,
+    Node,
+    WorkUnit,
+)
 
 admin_blueprint = Blueprint("admin", __name__, url_prefix="/admin")
+
+
+@dataclass(frozen=True)
+class CandidateEvidence:
+    """Private candidate evidence with its worker and campaign provenance."""
+
+    report_id: uuid.UUID
+    campaign_slug: str
+    candidate_hex: str
+    fibre_group: int
+    verification_state: str
+    disclosed: bool
+    received_at: dt.datetime
+    node_id: uuid.UUID
+    executor_id: uuid.UUID
+
+
+def _candidate_evidence() -> list[CandidateEvidence]:
+    """Return all candidate reports for authenticated administrative review."""
+
+    rows = database.session.execute(
+        select(
+            CandidateReport.id,
+            Campaign.slug,
+            CandidateReport.candidate_key,
+            CandidateReport.fibre_group,
+            CandidateReport.verification_state,
+            CandidateReport.disclosed_at,
+            CandidateReport.received_at,
+            Node.id,
+            Executor.id,
+        )
+        .join(Assignment, Assignment.id == CandidateReport.assignment_id)
+        .join(Executor, Executor.id == Assignment.executor_id)
+        .join(Node, Node.id == Executor.node_id)
+        .join(WorkUnit, WorkUnit.id == Assignment.work_unit_id)
+        .join(Campaign, Campaign.id == WorkUnit.campaign_id)
+        .order_by(CandidateReport.received_at.desc(), CandidateReport.id)
+    ).all()
+    return [
+        CandidateEvidence(
+            report_id=report_id,
+            campaign_slug=campaign_slug,
+            candidate_hex=candidate_key.hex(),
+            fibre_group=fibre_group,
+            verification_state=verification_state,
+            disclosed=disclosed_at is not None,
+            received_at=received_at,
+            node_id=node_id,
+            executor_id=executor_id,
+        )
+        for (
+            report_id,
+            campaign_slug,
+            candidate_key,
+            fibre_group,
+            verification_state,
+            disclosed_at,
+            received_at,
+            node_id,
+            executor_id,
+        ) in rows
+    ]
 
 
 def _provider():
@@ -102,12 +179,17 @@ def callback() -> Response:
 @admin_blueprint.get("/")
 @require_admin
 def index() -> str:
-    """Render the deliberately read-only initial administration surface."""
+    """Render read-only campaign and candidate evidence for investigation."""
 
+    campaigns = database.session.scalars(
+        select(Campaign).order_by(Campaign.created_at.desc(), Campaign.id)
+    ).all()
     return render_template(
         "admin/index.html",
         display_name=session["admin_display_name"],
         csrf_token=session["admin_csrf_token"],
+        campaigns=campaigns,
+        candidates=_candidate_evidence(),
     )
 
 
