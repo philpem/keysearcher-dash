@@ -5,6 +5,7 @@ administrator web security boundary is implemented. Commands validate complete
 state transitions and commit atomically; operators never need to edit tables.
 """
 
+import json
 import secrets
 import uuid
 
@@ -15,10 +16,13 @@ from sqlalchemy import select
 from keysearcher_dash.database import database
 from keysearcher_dash.models import (
     AdministrativeEvent,
+    Assignment,
     Campaign,
     CampaignShard,
+    CandidateReport,
     Executor,
     Node,
+    WorkUnit,
 )
 from keysearcher_dash.reference import CANONICAL_GROUP_COUNT, reference_verifier
 from keysearcher_dash.schedule import (
@@ -37,6 +41,20 @@ def _parse_hex(value: str, byte_count: int, label: str) -> bytes:
     if len(result) != byte_count:
         raise click.ClickException(f"{label} must encode exactly {byte_count} bytes")
     return result
+
+
+def _candidate_campaign(
+    report_id: uuid.UUID,
+) -> tuple[CandidateReport, Campaign] | None:
+    """Resolve a candidate report to the campaign that owns its work unit."""
+
+    return database.session.execute(
+        select(CandidateReport, Campaign)
+        .join(Assignment, Assignment.id == CandidateReport.assignment_id)
+        .join(WorkUnit, WorkUnit.id == Assignment.work_unit_id)
+        .join(Campaign, Campaign.id == WorkUnit.campaign_id)
+        .where(CandidateReport.id == report_id)
+    ).one_or_none()
 
 
 def init_commands(app: Flask) -> None:
@@ -172,6 +190,129 @@ def init_commands(app: Flask) -> None:
         )
         database.session.commit()
         click.echo(f"trusted {executor.id}")
+
+    @app.cli.command("campaign-complete")
+    @click.argument("slug")
+    @click.argument("candidate_report_id", type=click.UUID)
+    def campaign_complete(slug: str, candidate_report_id: uuid.UUID) -> None:
+        """Stop new allocation after an admin accepts a verified candidate."""
+
+        candidate_context = _candidate_campaign(candidate_report_id)
+        if candidate_context is None:
+            raise click.ClickException(
+                f"candidate report does not exist: {candidate_report_id}"
+            )
+        candidate, campaign = candidate_context
+        # Campaign allocation also takes this lock first. Preserve that global
+        # order so an administrative stop cannot deadlock work allocation.
+        # Refresh the instance loaded by the ownership query after waiting: a
+        # concurrent admin may have completed the campaign while this command
+        # was blocked on the row lock.
+        campaign = database.session.scalar(
+            select(Campaign)
+            .where(Campaign.id == campaign.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if campaign is None:
+            raise click.ClickException("candidate campaign was removed concurrently")
+        if campaign.slug != slug:
+            raise click.ClickException(
+                f"candidate report does not belong to campaign: {slug}"
+            )
+        if candidate.verification_state != "verified":
+            raise click.ClickException("only a server-verified candidate can complete")
+        if campaign.state == "completed":
+            if campaign.completion_candidate_report_id == candidate.id:
+                click.echo(f"campaign already completed by {candidate.id}")
+                return
+            raise click.ClickException("campaign was completed by another candidate")
+        if campaign.state not in {"active", "paused"}:
+            raise click.ClickException(
+                "only an active or paused campaign can be completed"
+            )
+
+        campaign.state = "completed"
+        campaign.completion_candidate_report_id = candidate.id
+        database.session.add(
+            AdministrativeEvent(
+                event_type="campaign_completed",
+                target_id=campaign.id,
+                detail=json.dumps(
+                    {"candidate_report_id": str(candidate.id)}, sort_keys=True
+                ),
+            )
+        )
+        database.session.commit()
+        click.echo(f"completed {campaign.id} with candidate report {candidate.id}")
+
+    @app.cli.command("candidate-disclose")
+    @click.argument("candidate_report_id", type=click.UUID)
+    def candidate_disclose(candidate_report_id: uuid.UUID) -> None:
+        """Publish one server-verified candidate on the status dashboard."""
+
+        candidate = database.session.get(
+            CandidateReport, candidate_report_id, with_for_update=True
+        )
+        if candidate is None:
+            raise click.ClickException(
+                f"candidate report does not exist: {candidate_report_id}"
+            )
+        candidate_context = _candidate_campaign(candidate_report_id)
+        if candidate_context is None:
+            raise click.ClickException("candidate work unit was removed concurrently")
+        _resolved_candidate, campaign = candidate_context
+        if candidate.verification_state != "verified":
+            raise click.ClickException(
+                "only a server-verified candidate can be disclosed"
+            )
+        if candidate.disclosed_at is not None:
+            click.echo(f"candidate already disclosed: {candidate.id}")
+            return
+
+        candidate.disclosed_at = app.config["TIME_PROVIDER"]()
+        database.session.add(
+            AdministrativeEvent(
+                event_type="candidate_disclosed",
+                target_id=candidate.id,
+                detail=json.dumps({"campaign_id": str(campaign.id)}, sort_keys=True),
+            )
+        )
+        database.session.commit()
+        click.echo(f"disclosed candidate {candidate.id}")
+
+    @app.cli.command("candidate-list")
+    @click.option("--campaign", "campaign_slug", required=True)
+    def candidate_list(campaign_slug: str) -> None:
+        """List server-verified candidates for administrative review."""
+
+        campaign_exists = database.session.scalar(
+            select(Campaign.id).where(Campaign.slug == campaign_slug)
+        )
+        if campaign_exists is None:
+            raise click.ClickException(f"campaign does not exist: {campaign_slug}")
+        candidates = database.session.execute(
+            select(CandidateReport)
+            .join(Assignment, Assignment.id == CandidateReport.assignment_id)
+            .join(WorkUnit, WorkUnit.id == Assignment.work_unit_id)
+            .join(Campaign, Campaign.id == WorkUnit.campaign_id)
+            .where(
+                Campaign.slug == campaign_slug,
+                CandidateReport.verification_state == "verified",
+            )
+            .order_by(CandidateReport.received_at, CandidateReport.id)
+        ).scalars()
+        candidate_count = 0
+        for candidate in candidates:
+            disclosure = (
+                candidate.disclosed_at.isoformat()
+                if candidate.disclosed_at is not None
+                else "withheld"
+            )
+            click.echo(f"{candidate.id}  {candidate.candidate_key.hex()}  {disclosure}")
+            candidate_count += 1
+        if candidate_count == 0:
+            click.echo("no verified candidates")
 
     @app.cli.command("node-revoke")
     @click.argument("node_id", type=click.UUID)

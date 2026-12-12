@@ -12,7 +12,23 @@
         <dt>State</dt><dd>{{ campaign.state }}</dd>
         <dt>Validated candidates</dt><dd>{{ campaign.validated_candidates }} / {{ total }}</dd>
         <dt>Progress</dt><dd>{{ "%.6f"|format(progress) }}%</dd>
-        <dt>Verified candidate</dt><dd>{{ "yes (withheld)" if found else "not yet" }}</dd>
+        <dt>Verified candidates</dt>
+        <dd>
+          {% if disclosed_candidates %}
+          <ul>
+            {% for candidate in disclosed_candidates %}
+            <li><code>{{ candidate }}</code></li>
+            {% endfor %}
+          </ul>
+          {% if verified_candidate_count > disclosed_candidates|length %}
+          <span>Additional candidate(s) withheld</span>
+          {% endif %}
+          {% elif verified_candidate_count %}
+          yes (withheld)
+          {% else %}
+          not yet
+          {% endif %}
+        </dd>
         <dt>Active workers</dt><dd>{{ active_workers }}</dd>
         <dt>Highest active workers</dt><dd>{{ peak_active_workers }}</dd>
         <dt>Contributing nodes</dt><dd>{{ contributors|length }}</dd>

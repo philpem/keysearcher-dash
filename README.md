@@ -85,9 +85,12 @@ uv run flask --app keysearcher_dash executor-trust EXECUTOR_UUID
 
 Only one campaign can be active. A trusted project-controlled executor's complete
 result is authoritative for coverage; contributor results remain evidence until
-the milestone-3 audit and quorum policy validates them. Verified candidate bytes
-are retained privately and the public `/` page reports only that a withheld
-candidate exists.
+the audit and quorum policy validates them. Verified candidate bytes are retained
+privately and the public `/` page reports only that a withheld candidate exists.
+The server verifies every reported candidate itself. An administrator then ends
+new allocation explicitly with `campaign-complete`; this does not disclose the
+key or reject late results from already leased work. Disclosure is a separate
+audited decision, and more than one valid collision candidate may be disclosed.
 
 Traversal may be `sequential`, `outside_in`, or `permuted`. The latter generates
 a cryptographically random seed at activation unless `--traversal-seed` supplies
@@ -143,4 +146,12 @@ Security-sensitive CLI operations are explicit and audited:
 ```sh
 uv run flask --app keysearcher_dash executor-trust EXECUTOR_UUID
 uv run flask --app keysearcher_dash node-revoke NODE_UUID
+uv run flask --app keysearcher_dash candidate-list --campaign CAMPAIGN_SLUG
+uv run flask --app keysearcher_dash campaign-complete CAMPAIGN_SLUG CANDIDATE_REPORT_UUID
+uv run flask --app keysearcher_dash candidate-disclose CANDIDATE_REPORT_UUID
 ```
+
+Both candidate commands reject reports that failed the server's reference
+verification. They are safe to repeat with the same report: only the first state
+change creates an administrative audit event. Keep a candidate withheld until
+the recovery has been independently reviewed and publication is intended.

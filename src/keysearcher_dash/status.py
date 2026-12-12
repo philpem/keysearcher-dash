@@ -91,17 +91,21 @@ def campaign_status() -> Response | str:
 
     now = current_app.config["TIME_PROVIDER"]()
     total = reference_verifier.candidate_count(campaign.first_group, campaign.end_group)
-    found = bool(
-        database.session.scalar(
-            select(func.count(CandidateReport.id))
-            .join(Assignment, CandidateReport.assignment_id == Assignment.id)
-            .join(WorkUnit, Assignment.work_unit_id == WorkUnit.id)
-            .where(
-                CandidateReport.verification_state == "verified",
-                WorkUnit.campaign_id == campaign.id,
-            )
+    verified_candidates = database.session.execute(
+        select(CandidateReport.candidate_key, CandidateReport.disclosed_at)
+        .join(Assignment, CandidateReport.assignment_id == Assignment.id)
+        .join(WorkUnit, Assignment.work_unit_id == WorkUnit.id)
+        .where(
+            CandidateReport.verification_state == "verified",
+            WorkUnit.campaign_id == campaign.id,
         )
-    )
+        .order_by(CandidateReport.received_at, CandidateReport.id)
+    ).all()
+    disclosed_candidates = [
+        candidate_key.hex()
+        for candidate_key, disclosed_at in verified_candidates
+        if disclosed_at is not None
+    ]
     active_workers = database.session.scalar(
         select(func.count(distinct(Assignment.executor_id)))
         .join(WorkUnit, WorkUnit.id == Assignment.work_unit_id)
@@ -117,7 +121,8 @@ def campaign_status() -> Response | str:
         campaign=campaign,
         total=total,
         progress=100.0 * campaign.validated_candidates / total,
-        found=found,
+        verified_candidate_count=len(verified_candidates),
+        disclosed_candidates=disclosed_candidates,
         active_workers=active_workers,
         peak_active_workers=campaign.peak_active_workers,
         contributors=contributors,

@@ -215,6 +215,7 @@ def test_trusted_cpu_vertical_slice_and_candidate_privacy(postgres_app) -> None:
     )
     assert candidate.status_code == 201
     assert candidate.json["verification_state"] == "verified"
+    candidate_report_id = candidate.json["candidate_report_id"]
 
     completed = client.post(
         f"/api/worker/v1/nodes/{node_id}/assignments/"
@@ -248,6 +249,57 @@ def test_trusted_cpu_vertical_slice_and_candidate_privacy(postgres_app) -> None:
     assert str(assignment["candidate_count"]).encode() in page.data
     assert b"yes (withheld)" in page.data
     assert KNOWN_CANDIDATE.encode() not in page.data
+
+    candidate_listing = runner.invoke(
+        args=["candidate-list", "--campaign", "known-key"]
+    )
+    assert candidate_listing.exit_code == 0, candidate_listing.output
+    assert candidate_report_id in candidate_listing.output
+    assert KNOWN_CANDIDATE in candidate_listing.output
+    assert "withheld" in candidate_listing.output
+
+    completion_decision = runner.invoke(
+        args=["campaign-complete", "known-key", candidate_report_id]
+    )
+    assert completion_decision.exit_code == 0, completion_decision.output
+    completed_page = client.get("/")
+    assert b"State</dt><dd>completed" in completed_page.data
+    assert b"yes (withheld)" in completed_page.data
+    assert KNOWN_CANDIDATE.encode() not in completed_page.data
+
+    repeated_decision = runner.invoke(
+        args=["campaign-complete", "known-key", candidate_report_id]
+    )
+    assert repeated_decision.exit_code == 0, repeated_decision.output
+    assert "already completed" in repeated_decision.output
+
+    disclosure = runner.invoke(args=["candidate-disclose", candidate_report_id])
+    assert disclosure.exit_code == 0, disclosure.output
+    assert KNOWN_CANDIDATE.encode() in client.get("/").data
+    repeated_disclosure = runner.invoke(
+        args=["candidate-disclose", candidate_report_id]
+    )
+    assert repeated_disclosure.exit_code == 0, repeated_disclosure.output
+    assert "already disclosed" in repeated_disclosure.output
+
+    with postgres_app.app_context():
+        campaign = database.session.scalar(
+            select(Campaign).where(Campaign.slug == "known-key")
+        )
+        assert campaign is not None
+        assert campaign.completion_candidate_report_id == uuid.UUID(candidate_report_id)
+        administrative_events = database.session.scalars(
+            select(AdministrativeEvent).where(
+                AdministrativeEvent.event_type.in_(
+                    ["campaign_completed", "candidate_disclosed"]
+                )
+            )
+        ).all()
+        assert len(administrative_events) == 2
+        assert {event.event_type for event in administrative_events} == {
+            "campaign_completed",
+            "candidate_disclosed",
+        }
 
 
 def test_credential_and_idempotency_fail_closed(postgres_app) -> None:
@@ -642,6 +694,20 @@ def test_candidate_anomalies_deduplicate_and_assignment_ownership_is_private(
         )
         assert invalid.status_code == 201
         assert invalid.json["verification_state"] == "invalid"
+        invalid_disclosure = runner.invoke(
+            args=["candidate-disclose", invalid.json["candidate_report_id"]]
+        )
+        assert invalid_disclosure.exit_code == 1
+        assert "only a server-verified candidate" in invalid_disclosure.output
+        invalid_completion = runner.invoke(
+            args=[
+                "campaign-complete",
+                "candidate-anomalies",
+                invalid.json["candidate_report_id"],
+            ]
+        )
+        assert invalid_completion.exit_code == 1
+        assert "only a server-verified candidate" in invalid_completion.output
         duplicate = client.post(
             assignment_path + "/candidates",
             json={"candidate": "00000000000000"},

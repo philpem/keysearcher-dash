@@ -82,6 +82,17 @@ class Campaign(Base):
     allocated_candidates: Mapped[int] = mapped_column(BigInteger, default=0)
     validated_candidates: Mapped[int] = mapped_column(BigInteger, default=0)
     peak_active_workers: Mapped[int] = mapped_column(Integer, default=0)
+    completion_candidate_report_id: Mapped[uuid.UUID | None] = mapped_column(
+        # This reference closes a domain-level cycle through work units and
+        # assignments. Emit it as a separate constraint so metadata dependency
+        # sorting still has a deterministic creation and teardown order.
+        ForeignKey(
+            "candidate_report.id",
+            name="fk_campaign_completion_candidate_report_id",
+            ondelete="SET NULL",
+            use_alter=True,
+        )
+    )
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: dt.datetime.now(dt.UTC)
     )
@@ -393,7 +404,8 @@ class AdministrativeEvent(Base):
     __tablename__ = "administrative_event"
     __table_args__ = (
         CheckConstraint(
-            "event_type IN ('executor_trusted', 'node_revoked')",
+            "event_type IN ('executor_trusted', 'node_revoked', "
+            "'campaign_completed', 'candidate_disclosed')",
             name="administrative_event_type_valid",
         ),
     )
