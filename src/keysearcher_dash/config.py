@@ -7,6 +7,7 @@ security-sensitive values fail during process startup with actionable messages.
 
 import os
 import secrets
+import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -89,6 +90,11 @@ def load_config(environment: Mapping[str, str] | None = None) -> dict[str, Any]:
         "MINIMUM_LEASE_SECONDS": 3600,
         "HEARTBEAT_INTERVAL_SECONDS": 60,
         "AUDIT_RANDOM_PROVIDER": secrets.SystemRandom().random,
+        "RATE_LIMIT_TIME_PROVIDER": time.monotonic,
+        "RATE_LIMIT_MAXIMUM_KEYS": 10_000,
+        "WORKER_SOURCE_REQUESTS_PER_MINUTE": 600,
+        "WORKER_CREDENTIAL_REQUESTS_PER_MINUTE": 180,
+        "NODE_REGISTRATIONS_PER_HOUR": 10,
         "REFERENCE_LIBRARY_PATH": values.get(
             "KEYSEARCHER_REFERENCE_LIBRARY", str(_DEFAULT_REFERENCE_LIBRARY)
         ),

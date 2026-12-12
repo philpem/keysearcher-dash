@@ -52,6 +52,14 @@ The application exposes `/health/live` for process liveness and `/health/ready`
 for database readiness. Neither endpoint returns configuration or exception
 details.
 
+Every response disables caching and carries restrictive content, framing,
+cross-origin, referrer, permission and transport-security policies. The worker
+API also has bounded per-source, per-credential and anonymous-registration fixed
+windows. These in-process limits are defense in depth and apply independently in
+each Gunicorn process; host and provider controls remain responsible for blocking
+sustained volumetric traffic. Production trusts one forwarded source/protocol hop
+because Compose exposes the application only to the Caddy container.
+
 ## Create a bounded test campaign
 
 Campaign configuration is entered through the Flask CLI so the early deployment

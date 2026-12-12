@@ -9,11 +9,13 @@ from collections.abc import Mapping
 from typing import Any
 
 from flask import Flask
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from keysearcher_dash.commands import init_commands
 from keysearcher_dash.config import load_config
 from keysearcher_dash.database import database
 from keysearcher_dash.health import health_blueprint
+from keysearcher_dash.rate_limits import init_rate_limits
 from keysearcher_dash.reference import reference_verifier
 from keysearcher_dash.security import apply_response_security
 from keysearcher_dash.status import status_blueprint
@@ -33,8 +35,15 @@ def create_app(config_overrides: Mapping[str, Any] | None = None) -> Flask:
     if config_overrides:
         app.config.from_mapping(config_overrides)
 
+    if app.config["DEPLOYMENT"] == "production":
+        # Production Compose does not publish the application port, so Caddy is
+        # the sole direct peer. Trust exactly its one forwarded address/protocol
+        # hop; trusting arbitrary hop counts would permit client spoofing.
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
+
     database.init_app(app)
     reference_verifier.init_app(app)
+    init_rate_limits(app)
     init_commands(app)
     app.register_blueprint(health_blueprint)
     app.register_blueprint(worker_api)
