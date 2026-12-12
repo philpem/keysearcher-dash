@@ -64,6 +64,24 @@ the submodule with `KEYSEARCHER_BUILD_WORKER=ON` and set
 `KEYSEARCHER_WORKER_BINARY` to the resulting `keysearcher_worker` executable.
 The test skips when that variable is absent.
 
+Campaign A is the explicit, longer-running pre-production rehearsal. It creates
+a bounded 256-fibre known-key campaign, registers and trusts two independent CPU
+workers, performs concurrent allocation over HTTP, then completes and discloses
+the verified result through the administrator CLI. It never mutates or inspects
+the database directly after campaign activation. Run it only against the
+disposable test database; the test fixture clears application tables:
+
+```sh
+KEYSEARCHER_RUN_STAGING=1 \
+KEYSEARCHER_WORKER_BINARY=vendor/keysearcher/build/keysearcher_worker \
+KEYSEARCHER_DATABASE_URL="$TEST_DATABASE_URL" \
+  uv run pytest -q \
+    tests/test_real_worker.py::test_staging_campaign_a_two_trusted_workers
+```
+
+The staging gate is disabled during the ordinary test suite and must be enabled
+deliberately with `KEYSEARCHER_RUN_STAGING=1`.
+
 The application exposes `/health/live` for process liveness and `/health/ready`
 for database readiness. Neither endpoint returns configuration or exception
 details.

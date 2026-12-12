@@ -30,6 +30,9 @@ packages = ["src/keysearcher_dash"]
 [tool.pytest.ini_options]
 addopts = "-ra --strict-config --strict-markers"
 testpaths = ["tests"]
+markers = [
+    "staging: longer-running deployment rehearsal enabled explicitly by the operator",
+]
 
 [tool.ruff]
 line-length = 88

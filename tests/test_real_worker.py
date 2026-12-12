@@ -1,4 +1,4 @@
-"""End-to-end contract test using the real worker and isolated fault simulator.
+"""End-to-end tests using real workers and an isolated fault simulator.
 
 The ordinary API tests deliberately drive HTTP with Flask's test client so they
 can isolate protocol and integrity-policy cases. This harness covers the boundary
@@ -12,9 +12,12 @@ pinned client submodule. Local runs skip the test unless
 
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -35,6 +38,9 @@ from keysearcher_dash.models import (
 KNOWN_GROUP = 0x12F684C26
 KNOWN_CANDIDATE = bytes.fromhex("23242526272829")
 KNOWN_TARGET = "d79f844a0369d048"
+REGISTRATION_PATTERN = re.compile(
+    r"Node (?P<node>[0-9a-f-]+), executor (?P<executor>[0-9a-f-]+) registered\."
+)
 
 
 def _worker_binary() -> Path:
@@ -91,6 +97,47 @@ def _run_false_negative_simulator(server_url: str) -> dict[str, str]:
         f"stderr:\n{result.stderr}"
     )
     return json.loads(result.stdout)
+
+
+def _registered_identity(output: str) -> tuple[str, str]:
+    """Extract the public node and executor identifiers from worker output."""
+
+    match = REGISTRATION_PATTERN.search(output)
+    assert match is not None, f"worker did not report its identity:\n{output}"
+    return match.group("node"), match.group("executor")
+
+
+def _verified_candidate(runner, campaign_slug: str) -> tuple[str, str, str] | None:
+    """Return report, node and executor IDs for the first verified candidate."""
+
+    listing = runner.invoke(args=["candidate-list", "--campaign", campaign_slug])
+    assert listing.exit_code == 0, listing.output
+    rows = listing.output.splitlines()[1:]
+    if rows == ["no verified candidates"]:
+        return None
+    assert rows, f"candidate-list returned no result row:\n{listing.output}"
+    columns = rows[0].split("\t")
+    assert len(columns) == 7, f"unexpected candidate-list row: {rows[0]}"
+    (
+        report_id,
+        candidate,
+        _verification,
+        _disclosure,
+        node_id,
+        executor_id,
+        _received,
+    ) = columns
+    assert candidate == KNOWN_CANDIDATE.hex()
+    return report_id, node_id, executor_id
+
+
+def _http_status_page(server_url: str) -> str:
+    """Fetch the public dashboard over the same network boundary as a browser."""
+
+    # The server URL is constructed locally from Werkzeug's bound loopback port.
+    with urllib.request.urlopen(server_url, timeout=5) as response:  # noqa: S310
+        assert response.status == 200
+        return response.read().decode()
 
 
 def test_real_worker_and_false_negative_simulator(postgres_app, tmp_path: Path) -> None:
@@ -185,3 +232,123 @@ def test_real_worker_and_false_negative_simulator(postgres_app, tmp_path: Path) 
         assert simulator_profile.failed_validations == 1
         assert "qualification_mismatch" in event_types
         assert "reputation_reset" in event_types
+
+
+@pytest.mark.staging
+@pytest.mark.skipif(
+    os.environ.get("KEYSEARCHER_RUN_STAGING") != "1",
+    reason="Campaign A is an explicit staging rehearsal",
+)
+def test_staging_campaign_a_two_trusted_workers(postgres_app, tmp_path: Path) -> None:
+    """Find, accept and disclose a known key using only production boundaries.
+
+    Campaign A deliberately performs no direct database reads or writes after
+    activation. Operators register and trust two durable worker identities,
+    activate a bounded campaign, observe candidate evidence, stop allocation and
+    disclose the result through the same CLI and HTTP surfaces used in production.
+    """
+
+    worker = _worker_binary()
+    runner = postgres_app.test_cli_runner()
+    campaign_slug = "staging-a"
+    creation = runner.invoke(
+        args=[
+            "campaign-create",
+            "--slug",
+            campaign_slug,
+            "--name",
+            "Staging Campaign A",
+            "--kind",
+            "test",
+            "--target",
+            KNOWN_TARGET,
+            "--first-group",
+            str(KNOWN_GROUP),
+            "--end-group",
+            str(KNOWN_GROUP + 256),
+            "--work-seconds",
+            "1",
+        ]
+    )
+    assert creation.exit_code == 0, creation.output
+
+    postgres_app.config["TRUSTED_HOSTS"] = ["127.0.0.1"]
+    server = make_server("127.0.0.1", 0, postgres_app, threaded=True)
+    server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    server_thread.start()
+    server_url = f"http://127.0.0.1:{server.server_port}"
+    state_paths = [tmp_path / "worker-a.db", tmp_path / "worker-b.db"]
+    try:
+        identities = []
+        for state_path in state_paths:
+            output = _run_worker(worker, server_url, state_path, "--register-only")
+            identities.append(_registered_identity(output))
+        assert identities[0] != identities[1]
+
+        for _node_id, executor_id in identities:
+            trust = runner.invoke(args=["executor-trust", executor_id])
+            assert trust.exit_code == 0, trust.output
+
+        activation = runner.invoke(args=["campaign-activate", campaign_slug])
+        assert activation.exit_code == 0, activation.output
+
+        completed_by_worker = [False, False]
+        candidate_evidence = None
+        # Each invocation is intentionally bounded to one work unit. Concurrent
+        # rounds exercise serialized allocation while retaining two live leases.
+        # The known fibre is deliberately first, making discovery independent
+        # of host speed. A second round is retained only for clear diagnostics
+        # if concurrent startup happens to delay the candidate-bearing worker.
+        for _round in range(2):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                worker_runs = [
+                    pool.submit(_run_worker, worker, server_url, state_path)
+                    for state_path in state_paths
+                ]
+                outputs = [run.result() for run in worker_runs]
+            completed_by_worker = [
+                previous or "Completed " in output
+                for previous, output in zip(completed_by_worker, outputs, strict=True)
+            ]
+            candidate_evidence = _verified_candidate(runner, campaign_slug)
+            if candidate_evidence is not None:
+                break
+
+        assert all(completed_by_worker), "both workers must complete real work"
+        assert candidate_evidence is not None, "bounded campaign did not find the key"
+        candidate_report_id, candidate_node_id, candidate_executor_id = (
+            candidate_evidence
+        )
+        assert (candidate_node_id, candidate_executor_id) in identities
+
+        status = runner.invoke(args=["campaign-status", campaign_slug])
+        assert status.exit_code == 0, status.output
+        assert "state: active" in status.output
+        assert "peak_active_workers: 2" in status.output
+
+        completion = runner.invoke(
+            args=["campaign-complete", campaign_slug, candidate_report_id]
+        )
+        assert completion.exit_code == 0, completion.output
+        withheld_page = _http_status_page(server_url)
+        assert "State</dt><dd>completed" in withheld_page
+        assert "yes (withheld)" in withheld_page
+        assert KNOWN_CANDIDATE.hex() not in withheld_page
+
+        disclosure = runner.invoke(args=["candidate-disclose", candidate_report_id])
+        assert disclosure.exit_code == 0, disclosure.output
+        disclosed_page = _http_status_page(server_url)
+        assert KNOWN_CANDIDATE.hex() in disclosed_page
+        for node_id, executor_id in identities:
+            # Node identities are public only after accepted work and remain
+            # redacted; executor identities remain CLI-only provenance.
+            assert f"{node_id[:8]}…{node_id[-4:]}" in disclosed_page
+            listing = runner.invoke(args=["executor-list", "--node", node_id])
+            assert listing.exit_code == 0, listing.output
+            assert executor_id in listing.output
+    finally:
+        server.shutdown()
+        server.server_close()
+        server_thread.join(timeout=5)
+
+    assert not server_thread.is_alive()
