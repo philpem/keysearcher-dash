@@ -1,0 +1,84 @@
+name: keysearcher
+
+services:
+  database:
+    image: postgres:18.7-alpine3.24@sha256:ac1095d3d8f13389d89c7e136adc59e9052b550bb5be1cd5f32348e81502a35a
+    environment:
+      POSTGRES_DB: keysearcher
+      POSTGRES_USER: keysearcher
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    networks:
+      - private
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keysearcher -d keysearcher"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  app:
+    image: ${KEYSEARCHER_IMAGE:?deploy with an immutable KEYSEARCHER_IMAGE}
+    environment:
+      KEYSEARCHER_DEPLOYMENT: production
+      KEYSEARCHER_DATABASE_URL: postgresql+psycopg://keysearcher:${POSTGRES_PASSWORD}@database:5432/keysearcher
+      KEYSEARCHER_SECRET_KEY: ${KEYSEARCHER_SECRET_KEY:?set KEYSEARCHER_SECRET_KEY in .env}
+      KEYSEARCHER_NODE_CREDENTIAL_PEPPER: ${KEYSEARCHER_NODE_CREDENTIAL_PEPPER:?set KEYSEARCHER_NODE_CREDENTIAL_PEPPER in .env}
+      KEYSEARCHER_TRUSTED_HOSTS: ${KEYSEARCHER_DOMAIN:?set KEYSEARCHER_DOMAIN in .env},127.0.0.1,localhost
+    depends_on:
+      database:
+        condition: service_healthy
+    networks:
+      - private
+      - frontend
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - /app/.venv/bin/python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 8
+    restart: unless-stopped
+
+  proxy:
+    image: caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
+    environment:
+      KEYSEARCHER_DOMAIN: ${KEYSEARCHER_DOMAIN:?set KEYSEARCHER_DOMAIN in .env}
+      CADDY_EMAIL: ${CADDY_EMAIL:?set CADDY_EMAIL in .env}
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - frontend
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+networks:
+  frontend:
+  private:
+    internal: true
+
+volumes:
+  postgres-data:
+  caddy-data:
+  caddy-config:

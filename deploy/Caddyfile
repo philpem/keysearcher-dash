@@ -1,0 +1,18 @@
+{
+	email {$CADDY_EMAIL}
+}
+
+{$KEYSEARCHER_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:8000 {
+		transport http {
+			read_timeout 10m
+			write_timeout 10m
+		}
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}

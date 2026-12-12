@@ -60,6 +60,23 @@ jobs:
         run: uv run ruff check .
       - name: Check formatting
         run: uv run ruff format --check .
+      - name: Validate deployment assets
+        env:
+          POSTGRES_PASSWORD: 0123456789abcdef
+          KEYSEARCHER_IMAGE: ghcr.io/philpem/keysearcher-dash@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          KEYSEARCHER_SECRET_KEY: 0123456789abcdef0123456789abcdef
+          KEYSEARCHER_NODE_CREDENTIAL_PEPPER: abcdef0123456789abcdef0123456789
+          KEYSEARCHER_DOMAIN: search.example.org
+          CADDY_EMAIL: operations@example.org
+        run: |
+          shellcheck deploy/*.sh
+          sh -n deploy/*.sh
+          docker compose -f compose.production.yaml config --quiet
+          docker run --rm \
+            -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            -e KEYSEARCHER_DOMAIN -e CADDY_EMAIL \
+            caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d \
+            caddy validate --config /etc/caddy/Caddyfile
       - name: Audit dependencies
         run: uv audit
       - name: Migrate database
@@ -70,3 +87,86 @@ jobs:
         run: uv run pytest
       - name: Build container
         run: docker build --tag keysearcher-dash:test .
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.image.outputs.reference }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Read pinned verifier revision
+        id: verifier-revision
+        run: echo "sha=$(git rev-parse HEAD:vendor/keysearcher)" >> "$GITHUB_OUTPUT"
+      - name: Check out pinned verifier
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: philpem/keysearcher
+          ref: ${{ steps.verifier-revision.outputs.sha }}
+          path: vendor/keysearcher
+          ssh-key: ${{ secrets.KEYSEARCHER_SUBMODULE_DEPLOY_KEY }}
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@f4ef78c080cd8ba55a85445d5b36e214a81df20a # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and publish immutable image
+        id: build
+        uses: docker/build-push-action@3b5e8027fcad23fda98b2e3ac259d8d67585f671 # v6
+        with:
+          context: .
+          push: true
+          tags: ghcr.io/${{ github.repository }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+      - name: Record immutable image reference
+        id: image
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+        run: echo "reference=ghcr.io/${GITHUB_REPOSITORY}@${IMAGE_DIGEST}" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/master' &&
+      vars.ENABLE_PRODUCTION_DEPLOYMENT == 'true'
+    needs: publish
+    runs-on: ubuntu-24.04
+    environment: production
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Prepare authenticated SSH client
+        env:
+          DEPLOY_PRIVATE_KEY: ${{ secrets.DEPLOY_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -d -m 0700 ~/.ssh
+          printf '%s\n' "$DEPLOY_PRIVATE_KEY" > ~/.ssh/keysearcher-deploy
+          chmod 0600 ~/.ssh/keysearcher-deploy
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 0600 ~/.ssh/known_hosts
+      - name: Upload deployment configuration
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          tar -czf deployment.tgz compose.production.yaml deploy
+          scp -i ~/.ssh/keysearcher-deploy deployment.tgz \
+            "${DEPLOY_USER}@${DEPLOY_HOST}:/tmp/keysearcher-deployment.tgz"
+          ssh -i ~/.ssh/keysearcher-deploy "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            'tar -xzf /tmp/keysearcher-deployment.tgz -C /srv/keysearcher && rm /tmp/keysearcher-deployment.tgz'
+      - name: Deploy published image
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          IMAGE_REFERENCE: ${{ needs.publish.outputs.image }}
+        run: |
+          ssh -i ~/.ssh/keysearcher-deploy "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "/srv/keysearcher/deploy/deploy.sh '${IMAGE_REFERENCE}'"
