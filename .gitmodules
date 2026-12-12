@@ -1,0 +1,3 @@
+[submodule "vendor/keysearcher"]
+	path = vendor/keysearcher
+	url = git@github.com:philpem/keysearcher.git

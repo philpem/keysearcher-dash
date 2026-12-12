@@ -57,6 +57,221 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+  /nodes/{node_id}/executors/{executor_id}:
+    put:
+      operationId: registerExecutor
+      summary: Register or update one independently scheduled compute backend
+      security:
+        - nodeBearer: []
+      parameters:
+        - $ref: "#/components/parameters/NodeId"
+        - $ref: "#/components/parameters/ExecutorId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExecutorRegistration"
+      responses:
+        "200":
+          description: Existing executor updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Executor"
+        "201":
+          description: Executor registered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Executor"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/InvalidRequest"
+  /nodes/{node_id}/executors/{executor_id}/benchmark:
+    post:
+      operationId: reportBenchmark
+      summary: Report a representative measured candidate rate
+      security:
+        - nodeBearer: []
+      parameters:
+        - $ref: "#/components/parameters/NodeId"
+        - $ref: "#/components/parameters/ExecutorId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Benchmark"
+      responses:
+        "200":
+          description: Rate stored
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Benchmark"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/InvalidRequest"
+  /nodes/{node_id}/executors/{executor_id}/work:
+    post:
+      operationId: requestWork
+      summary: Lease the next candidate interval sized for this executor
+      security:
+        - nodeBearer: []
+      parameters:
+        - $ref: "#/components/parameters/NodeId"
+        - $ref: "#/components/parameters/ExecutorId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        "200":
+          description: No work is currently available
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NoWork"
+        "201":
+          description: Work leased
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/InvalidRequest"
+  /nodes/{node_id}/assignments/{assignment_id}:
+    get:
+      operationId: getAssignment
+      summary: Read assignment state after a worker restart
+      security:
+        - nodeBearer: []
+      parameters:
+        - $ref: "#/components/parameters/NodeId"
+        - $ref: "#/components/parameters/AssignmentId"
+      responses:
+        "200":
+          description: Assignment state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssignmentState"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /nodes/{node_id}/assignments/{assignment_id}/heartbeat:
+    post:
+      operationId: heartbeatAssignment
+      summary: Record liveness and bounded progress for an active assignment
+      security:
+        - nodeBearer: []
+      parameters:
+        - $ref: "#/components/parameters/NodeId"
+        - $ref: "#/components/parameters/AssignmentId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Heartbeat"
+      responses:
+        "200":
+          description: Heartbeat retained
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssignmentLease"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/InvalidRequest"
+  /nodes/{node_id}/assignments/{assignment_id}/candidates:
+    post:
+      operationId: reportCandidate
+      summary: Privately report one possible key for immediate server verification
+      security:
+        - nodeBearer: []
+      parameters:
+        - $ref: "#/components/parameters/NodeId"
+        - $ref: "#/components/parameters/AssignmentId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Candidate"
+      responses:
+        "201":
+          description: Candidate retained and checked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CandidateResult"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/InvalidRequest"
+  /nodes/{node_id}/assignments/{assignment_id}/completion:
+    post:
+      operationId: completeAssignment
+      summary: Submit immutable evidence that the full work unit was searched
+      security:
+        - nodeBearer: []
+      parameters:
+        - $ref: "#/components/parameters/NodeId"
+        - $ref: "#/components/parameters/AssignmentId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Completion"
+      responses:
+        "200":
+          description: Existing immutable result returned
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompletionResult"
+        "201":
+          description: Completion evidence retained
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompletionResult"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/InvalidRequest"
 components:
   securitySchemes:
     nodeBearer:
@@ -73,6 +288,20 @@ components:
         format: uuid
     NodeId:
       name: node_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ExecutorId:
+      name: executor_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    AssignmentId:
+      name: assignment_id
       in: path
       required: true
       schema:
@@ -104,6 +333,185 @@ components:
           format: date-time
         revoked:
           type: boolean
+    ExecutorRegistration:
+      type: object
+      additionalProperties: false
+      required: [backend_kind, worker_version]
+      properties:
+        backend_kind:
+          type: string
+          enum: [cpu, cuda, fpga]
+        worker_version:
+          type: string
+          minLength: 1
+          maxLength: 64
+    Executor:
+      type: object
+      additionalProperties: false
+      required: [executor_id, backend_kind, worker_version, trusted]
+      properties:
+        executor_id:
+          type: string
+          format: uuid
+        backend_kind:
+          type: string
+          enum: [cpu, cuda, fpga]
+        worker_version:
+          type: string
+          minLength: 1
+          maxLength: 64
+        trusted:
+          type: boolean
+    Benchmark:
+      type: object
+      additionalProperties: false
+      required: [candidates_per_second]
+      properties:
+        candidates_per_second:
+          type: integer
+          minimum: 1
+    NoWork:
+      type: object
+      additionalProperties: false
+      required: [assignment, retry_after_seconds]
+      properties:
+        assignment:
+          type: "null"
+        retry_after_seconds:
+          type: integer
+          minimum: 1
+    WorkResponse:
+      type: object
+      additionalProperties: false
+      required: [assignment]
+      properties:
+        assignment:
+          $ref: "#/components/schemas/Assignment"
+    Assignment:
+      type: object
+      additionalProperties: false
+      required:
+        - assignment_id
+        - work_unit_id
+        - campaign_id
+        - campaign_version
+        - target
+        - first_group
+        - end_group
+        - candidate_count
+        - generator_version
+        - lease_expires_at
+        - heartbeat_interval_seconds
+      properties:
+        assignment_id:
+          type: string
+          format: uuid
+        work_unit_id:
+          type: string
+          format: uuid
+        campaign_id:
+          type: string
+          format: uuid
+        campaign_version:
+          type: integer
+          minimum: 1
+        target:
+          type: string
+          pattern: "^[0-9a-f]{16}$"
+        first_group:
+          type: integer
+          minimum: 0
+        end_group:
+          type: integer
+          minimum: 1
+        candidate_count:
+          type: integer
+          minimum: 1
+        generator_version:
+          type: integer
+          minimum: 1
+        lease_expires_at:
+          type: string
+          format: date-time
+        heartbeat_interval_seconds:
+          type: integer
+          minimum: 1
+    AssignmentState:
+      type: object
+      additionalProperties: false
+      required: [assignment_id, state, lease_expires_at]
+      properties:
+        assignment_id:
+          type: string
+          format: uuid
+        state:
+          type: string
+          enum: [leased, completed, expired, cancelled]
+        lease_expires_at:
+          type: string
+          format: date-time
+    Heartbeat:
+      type: object
+      additionalProperties: false
+      required: [groups_completed]
+      properties:
+        groups_completed:
+          type: integer
+          minimum: 0
+    AssignmentLease:
+      type: object
+      additionalProperties: false
+      required: [state, lease_expires_at]
+      properties:
+        state:
+          type: string
+          enum: [leased, completed, expired, cancelled]
+        lease_expires_at:
+          type: string
+          format: date-time
+    Candidate:
+      type: object
+      additionalProperties: false
+      required: [candidate]
+      properties:
+        candidate:
+          type: string
+          pattern: "^[0-9A-Fa-f]{14}$"
+    CandidateResult:
+      type: object
+      additionalProperties: false
+      required: [candidate_report_id, verification_state]
+      properties:
+        candidate_report_id:
+          type: string
+          format: uuid
+        verification_state:
+          type: string
+          enum: [verified, invalid, outside_assignment]
+    Completion:
+      type: object
+      additionalProperties: false
+      required: [outcome, candidates_tested, elapsed_ms]
+      properties:
+        outcome:
+          type: string
+          enum: [not_found, candidate_reported]
+        candidates_tested:
+          type: integer
+          minimum: 1
+        elapsed_ms:
+          type: integer
+          minimum: 1
+    CompletionResult:
+      type: object
+      additionalProperties: false
+      required: [accepted, state]
+      properties:
+        accepted:
+          type: boolean
+        state:
+          type: string
+          enum: [completed]
     Problem:
       type: object
       additionalProperties: false

@@ -1,8 +1,9 @@
-"""Initial persistent campaign and traversal-shard representation.
+"""Persistent control-plane domain model.
 
 Campaign configuration becomes immutable when activated. Traversal shards are an
-ordered, complete partition generated at activation; workers receive adaptive
-contiguous subdivisions as work units in later milestones.
+ordered, complete partition generated at activation. Work units describe immutable
+candidate intervals, while assignments record each executor attempt separately so
+late and duplicated evidence is never lost.
 """
 
 import datetime as dt
@@ -13,10 +14,13 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     LargeBinary,
     String,
+    Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -40,6 +44,13 @@ class Campaign(Base):
         CheckConstraint("end_group > first_group", name="campaign_range_nonempty"),
         CheckConstraint(
             "requested_work_seconds > 0", name="campaign_work_seconds_positive"
+        ),
+        Index(
+            "uq_campaign_one_active",
+            "state",
+            unique=True,
+            postgresql_where=text("state = 'active'"),
+            sqlite_where=text("state = 'active'"),
         ),
     )
 
@@ -72,6 +83,7 @@ class Campaign(Base):
     shards: Mapped[list["CampaignShard"]] = relationship(
         back_populates="campaign", cascade="all, delete-orphan"
     )
+    work_units: Mapped[list["WorkUnit"]] = relationship(back_populates="campaign")
 
 
 class CampaignShard(Base):
@@ -100,3 +112,189 @@ class CampaignShard(Base):
     candidate_count: Mapped[int] = mapped_column(BigInteger)
 
     campaign: Mapped[Campaign] = relationship(back_populates="shards")
+
+
+class Node(Base):
+    """One anonymous worker installation authenticated by a separate secret."""
+
+    __tablename__ = "node"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    credential_digest: Mapped[bytes] = mapped_column(LargeBinary(32))
+    public_name: Mapped[str | None] = mapped_column(String(80))
+    registered_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: dt.datetime.now(dt.UTC)
+    )
+    revoked_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    first_accepted_result_at: Mapped[dt.datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+
+    executors: Mapped[list["Executor"]] = relationship(
+        back_populates="node", cascade="all, delete-orphan"
+    )
+
+
+class Executor(Base):
+    """One independently schedulable compute backend owned by a node."""
+
+    __tablename__ = "executor"
+    __table_args__ = (
+        CheckConstraint(
+            "backend_kind IN ('cpu', 'cuda', 'fpga')", name="executor_backend_valid"
+        ),
+        CheckConstraint(
+            "measured_rate IS NULL OR measured_rate > 0",
+            name="executor_rate_positive",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    node_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("node.id", ondelete="CASCADE"), index=True
+    )
+    backend_kind: Mapped[str] = mapped_column(String(16))
+    worker_version: Mapped[str] = mapped_column(String(64))
+    measured_rate: Mapped[int | None] = mapped_column(BigInteger)
+    trusted: Mapped[bool] = mapped_column(default=False)
+    registered_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: dt.datetime.now(dt.UTC)
+    )
+    last_seen_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: dt.datetime.now(dt.UTC)
+    )
+
+    node: Mapped[Node] = relationship(back_populates="executors")
+    assignments: Mapped[list["Assignment"]] = relationship(back_populates="executor")
+
+
+class WorkUnit(Base):
+    """Immutable candidate interval that can have multiple assignment attempts."""
+
+    __tablename__ = "work_unit"
+    __table_args__ = (
+        CheckConstraint("end_group > first_group", name="work_unit_range_nonempty"),
+        CheckConstraint("candidate_count > 0", name="work_unit_candidates_positive"),
+        UniqueConstraint("campaign_id", "first_group", "end_group"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    campaign_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("campaign.id", ondelete="CASCADE"), index=True
+    )
+    first_group: Mapped[int] = mapped_column(BigInteger)
+    end_group: Mapped[int] = mapped_column(BigInteger)
+    candidate_count: Mapped[int] = mapped_column(BigInteger)
+    generator_version: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: dt.datetime.now(dt.UTC)
+    )
+    validated_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+
+    campaign: Mapped[Campaign] = relationship(back_populates="work_units")
+    assignments: Mapped[list["Assignment"]] = relationship(back_populates="work_unit")
+
+
+class Assignment(Base):
+    """One leased attempt to compute a work unit on one executor."""
+
+    __tablename__ = "assignment"
+    __table_args__ = (
+        CheckConstraint(
+            "state IN ('leased', 'completed', 'expired', 'cancelled')",
+            name="assignment_state_valid",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    work_unit_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("work_unit.id", ondelete="CASCADE"), index=True
+    )
+    executor_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("executor.id", ondelete="RESTRICT"), index=True
+    )
+    state: Mapped[str] = mapped_column(String(16), default="leased")
+    leased_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: dt.datetime.now(dt.UTC)
+    )
+    lease_expires_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
+    last_heartbeat_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+
+    work_unit: Mapped[WorkUnit] = relationship(back_populates="assignments")
+    executor: Mapped[Executor] = relationship(back_populates="assignments")
+    completion: Mapped["CompletionResult | None"] = relationship(
+        back_populates="assignment", uselist=False
+    )
+
+
+class CompletionResult(Base):
+    """Immutable full-range completion evidence submitted for an assignment."""
+
+    __tablename__ = "completion_result"
+    __table_args__ = (
+        CheckConstraint(
+            "outcome IN ('not_found', 'candidate_reported')",
+            name="completion_outcome_valid",
+        ),
+        CheckConstraint("elapsed_ms >= 0", name="completion_elapsed_nonnegative"),
+        CheckConstraint(
+            "candidates_tested >= 0", name="completion_candidates_nonnegative"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    assignment_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("assignment.id", ondelete="CASCADE"), unique=True
+    )
+    outcome: Mapped[str] = mapped_column(String(24))
+    candidates_tested: Mapped[int] = mapped_column(BigInteger)
+    elapsed_ms: Mapped[int] = mapped_column(BigInteger)
+    accepted: Mapped[bool] = mapped_column(default=False)
+    received_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: dt.datetime.now(dt.UTC)
+    )
+
+    assignment: Mapped[Assignment] = relationship(back_populates="completion")
+
+
+class CandidateReport(Base):
+    """A candidate retained privately with authoritative server verification."""
+
+    __tablename__ = "candidate_report"
+    __table_args__ = (
+        CheckConstraint("length(candidate_key) = 7", name="candidate_key_seven_bytes"),
+        CheckConstraint(
+            "verification_state IN ('verified', 'invalid', 'outside_assignment')",
+            name="candidate_verification_valid",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    assignment_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("assignment.id", ondelete="CASCADE"), index=True
+    )
+    candidate_key: Mapped[bytes] = mapped_column(LargeBinary(7))
+    fibre_group: Mapped[int] = mapped_column(BigInteger)
+    verification_state: Mapped[str] = mapped_column(String(24))
+    disclosed_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    received_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: dt.datetime.now(dt.UTC)
+    )
+
+
+class IdempotencyRecord(Base):
+    """Stored outcome of one mutation, bound to its request content and owner."""
+
+    __tablename__ = "idempotency_record"
+    __table_args__ = (UniqueConstraint("scope", "idempotency_key"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    scope: Mapped[str] = mapped_column(String(200))
+    idempotency_key: Mapped[uuid.UUID] = mapped_column()
+    request_digest: Mapped[bytes] = mapped_column(LargeBinary(32))
+    response_status: Mapped[int] = mapped_column(Integer)
+    response_json: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: dt.datetime.now(dt.UTC)
+    )

@@ -24,6 +24,7 @@ def test_readiness_hides_database_failure_details(monkeypatch) -> None:
         "KEYSEARCHER_DATABASE_URL", "sqlite+pysqlite:////missing/path/database.db"
     )
     monkeypatch.setenv("KEYSEARCHER_SECRET_KEY", "unit-test-secret")
+    monkeypatch.setenv("KEYSEARCHER_NODE_CREDENTIAL_PEPPER", "unit-test-pepper")
     monkeypatch.setenv("KEYSEARCHER_TRUSTED_HOSTS", "localhost")
     application = create_app({"TESTING": True})
 

@@ -7,11 +7,18 @@ security-sensitive values fail during process startup with actionable messages.
 
 import os
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 
 class ConfigurationError(RuntimeError):
     """Raised when required process configuration is absent or inconsistent."""
+
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_DEFAULT_REFERENCE_LIBRARY = (
+    _PROJECT_ROOT / "vendor" / "keysearcher" / "build" / "libkeysearcher_reference.so"
+)
 
 
 def _required(environment: Mapping[str, str], name: str) -> str:
@@ -42,6 +49,18 @@ def _secret_key(environment: Mapping[str, str], deployment: str) -> str:
     return secret_key
 
 
+def _credential_pepper(environment: Mapping[str, str], deployment: str) -> bytes:
+    """Return the server secret used to digest node bearer credentials."""
+
+    pepper = _required(environment, "KEYSEARCHER_NODE_CREDENTIAL_PEPPER")
+    if deployment == "production" and len(pepper) < 32:
+        raise ConfigurationError(
+            "KEYSEARCHER_NODE_CREDENTIAL_PEPPER must contain at least 32 "
+            "characters in production"
+        )
+    return pepper.encode("utf-8")
+
+
 def load_config(environment: Mapping[str, str] | None = None) -> dict[str, Any]:
     """Translate process environment into Flask configuration.
 
@@ -60,8 +79,12 @@ def load_config(environment: Mapping[str, str] | None = None) -> dict[str, Any]:
         "DEPLOYMENT": deployment,
         "DATABASE_URL": _required(values, "KEYSEARCHER_DATABASE_URL"),
         "SECRET_KEY": _secret_key(values, deployment),
+        "NODE_CREDENTIAL_PEPPER": _credential_pepper(values, deployment),
         "TRUSTED_HOSTS": _trusted_hosts(values, deployment),
         "MAX_CONTENT_LENGTH": 64 * 1024,
+        "REFERENCE_LIBRARY_PATH": values.get(
+            "KEYSEARCHER_REFERENCE_LIBRARY", str(_DEFAULT_REFERENCE_LIBRARY)
+        ),
         "SESSION_COOKIE_HTTPONLY": True,
         "SESSION_COOKIE_SAMESITE": "Lax",
         "SESSION_COOKIE_SECURE": deployment != "development",
