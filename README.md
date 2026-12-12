@@ -88,6 +88,12 @@ own transaction before preferring abandoned work for reassignment. A late result
 remains admissible, and authoritative duplicate completions increase exact
 coverage only once.
 
+The initial executor benchmark sizes work toward the campaign's requested
+duration. Successful completions lasting at least five seconds refine that rate
+with a bounded moving average, allowing CPU, CUDA and FPGA executors to converge
+on similarly timed work without allowing one timing report to create an extreme
+next assignment. Short qualification and test jobs do not affect the estimate.
+
 ## Integrity policy
 
 Trusted project-controlled executors create authoritative results immediately.

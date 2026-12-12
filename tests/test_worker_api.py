@@ -24,6 +24,7 @@ from keysearcher_dash.models import (
     SecurityEvent,
     ValidationEvent,
 )
+from keysearcher_dash.work_sizing import MAX_CANDIDATES_PER_SECOND, rate_from_completion
 
 KNOWN_GROUP = 0x12F684C26
 KNOWN_CANDIDATE = "23242526272829"
@@ -112,6 +113,24 @@ def _complete_not_found(client, identity, assignment):
     )
 
 
+def test_benchmark_rejects_rate_larger_than_keyspace(postgres_app) -> None:
+    client = postgres_app.test_client()
+    node_id, executor_id, auth = _registered_executor(client)
+
+    response = client.post(
+        f"/api/worker/v1/nodes/{node_id}/executors/{executor_id}/benchmark",
+        json={"candidates_per_second": MAX_CANDIDATES_PER_SECOND + 1},
+        headers=_idempotency(auth),
+    )
+
+    assert response.status_code == 422
+    assert response.json["code"] == "invalid_request"
+    with postgres_app.app_context():
+        executor = database.session.get(Executor, uuid.UUID(executor_id))
+        assert executor is not None
+        assert executor.measured_rate == 1
+
+
 def test_trusted_cpu_vertical_slice_and_candidate_privacy(postgres_app) -> None:
     client = postgres_app.test_client()
     runner = postgres_app.test_cli_runner()
@@ -198,7 +217,7 @@ def test_trusted_cpu_vertical_slice_and_candidate_privacy(postgres_app) -> None:
         json={
             "outcome": "candidate_reported",
             "candidates_tested": assignment["candidate_count"],
-            "elapsed_ms": 100,
+            "elapsed_ms": 5_000,
         },
         headers=_idempotency(auth),
     )
@@ -208,6 +227,12 @@ def test_trusted_cpu_vertical_slice_and_candidate_privacy(postgres_app) -> None:
         "state": "completed",
         "validation_state": "validated",
     }
+    with postgres_app.app_context():
+        executor_record = database.session.get(Executor, uuid.UUID(executor_id))
+        assert executor_record is not None
+        assert executor_record.measured_rate == rate_from_completion(
+            1_000_000, assignment["candidate_count"], 5_000
+        )
 
     page = client.get("/")
     assert b"Contributing nodes</dt><dd>1" in page.data

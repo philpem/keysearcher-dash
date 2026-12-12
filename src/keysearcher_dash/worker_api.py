@@ -35,6 +35,10 @@ from keysearcher_dash.models import (
 )
 from keysearcher_dash.reference import reference_verifier
 from keysearcher_dash.scheduler import allocate_work
+from keysearcher_dash.work_sizing import (
+    rate_from_completion,
+    validate_benchmark_rate,
+)
 
 worker_api = Blueprint("worker_api", __name__, url_prefix="/api/worker/v1")
 
@@ -361,6 +365,7 @@ def report_benchmark(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
     try:
         body = _json_object({"candidates_per_second"})
         rate = _positive_integer(body["candidates_per_second"], "candidates_per_second")
+        rate = validate_benchmark_rate(rate)
     except ValueError as error:
         return _problem(422, "invalid_request", "Invalid request", str(error))
 
@@ -628,6 +633,13 @@ def complete_assignment(node_id: uuid.UUID, assignment_id: uuid.UUID) -> Respons
                 "state": assignment.state,
                 "validation_state": assignment.work_unit.validation_state,
             }, 201
+        updated_rate = rate_from_completion(
+            assignment.executor.measured_rate or 1,
+            candidates_tested,
+            elapsed_ms,
+        )
+        if updated_rate is not None:
+            assignment.executor.measured_rate = updated_rate
         outcome = evaluate_completion(
             database.session,
             result,
