@@ -21,6 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 
 from keysearcher_dash.database import database
+from keysearcher_dash.integrity import evaluate_completion
 from keysearcher_dash.models import (
     Assignment,
     Campaign,
@@ -29,6 +30,7 @@ from keysearcher_dash.models import (
     Executor,
     IdempotencyRecord,
     Node,
+    SecurityEvent,
     WorkUnit,
 )
 from keysearcher_dash.reference import reference_verifier
@@ -89,6 +91,12 @@ def _uuid(value: object, field: str) -> uuid.UUID:
 def _positive_integer(value: object, field: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         raise ValueError(f"{field} must be a positive integer")
+    return value
+
+
+def _nonnegative_integer(value: object, field: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"{field} must be a non-negative integer")
     return value
 
 
@@ -166,6 +174,18 @@ def _idempotent(scope: str, body: JsonObject, operation: Mutation) -> Response:
     )
     if existing is not None:
         if not hmac.compare_digest(existing.request_digest, digest):
+            worker_node = getattr(g, "worker_node", None)
+            database.session.add(
+                SecurityEvent(
+                    node_id=worker_node.id if worker_node is not None else None,
+                    event_type="idempotency_conflict",
+                    scope=scope,
+                    detail=json.dumps(
+                        {"idempotency_key": str(key)}, separators=(",", ":")
+                    ),
+                )
+            )
+            database.session.commit()
             return _problem(
                 409,
                 "idempotency_conflict",
@@ -216,8 +236,10 @@ def _executor_owned_by(node: Node, executor_id: uuid.UUID) -> Executor | Respons
     return executor
 
 
-def _assignment_owned_by(node: Node, assignment_id: uuid.UUID) -> Assignment | Response:
-    assignment = database.session.scalar(
+def _assignment_owned_by(
+    node: Node, assignment_id: uuid.UUID, *, for_update: bool = False
+) -> Assignment | Response:
+    query = (
         select(Assignment)
         .options(
             joinedload(Assignment.executor),
@@ -225,6 +247,9 @@ def _assignment_owned_by(node: Node, assignment_id: uuid.UUID) -> Assignment | R
         )
         .where(Assignment.id == assignment_id)
     )
+    if for_update:
+        query = query.with_for_update(of=Assignment)
+    assignment = database.session.scalar(query)
     if assignment is None or assignment.executor.node_id != node.id:
         return _problem(404, "assignment_not_found", "Assignment not found")
     return assignment
@@ -406,9 +431,15 @@ def heartbeat(node_id: uuid.UUID, assignment_id: uuid.UUID) -> Response:
     node = _authenticate_node(node_id)
     if isinstance(node, Response):
         return node
-    assignment = _assignment_owned_by(node, assignment_id)
+    assignment = _assignment_owned_by(node, assignment_id, for_update=True)
     if isinstance(assignment, Response):
         return assignment
+    now = current_app.config["TIME_PROVIDER"]()
+    if assignment.state != "leased" or assignment.lease_expires_at <= now:
+        if assignment.state == "leased":
+            assignment.state = "expired"
+            database.session.commit()
+        return _problem(409, "assignment_not_active", "Assignment is not active")
     try:
         body = _json_object({"groups_completed"})
         groups_completed = body["groups_completed"]
@@ -421,7 +452,6 @@ def heartbeat(node_id: uuid.UUID, assignment_id: uuid.UUID) -> Response:
         return _problem(422, "invalid_request", "Invalid request", str(error))
 
     def operation() -> tuple[JsonObject, int]:
-        now = current_app.config["TIME_PROVIDER"]()
         assignment.last_heartbeat_at = now
         assignment.executor.last_seen_at = now
         return {
@@ -440,9 +470,11 @@ def report_candidate(node_id: uuid.UUID, assignment_id: uuid.UUID) -> Response:
     node = _authenticate_node(node_id)
     if isinstance(node, Response):
         return node
-    assignment = _assignment_owned_by(node, assignment_id)
+    assignment = _assignment_owned_by(node, assignment_id, for_update=True)
     if isinstance(assignment, Response):
         return assignment
+    if assignment.state in {"completed", "failed", "cancelled"}:
+        return _problem(409, "assignment_terminal", "Assignment is terminal")
     try:
         body = _json_object({"candidate"})
         if (
@@ -455,12 +487,24 @@ def report_candidate(node_id: uuid.UUID, assignment_id: uuid.UUID) -> Response:
         return _problem(422, "invalid_request", "Invalid request", str(error))
 
     def operation() -> tuple[JsonObject, int]:
+        existing = database.session.scalar(
+            select(CandidateReport).where(
+                CandidateReport.assignment_id == assignment.id,
+                CandidateReport.candidate_key == candidate,
+            )
+        )
+        if existing is not None:
+            return {
+                "candidate_report_id": str(existing.id),
+                "verification_state": existing.verification_state,
+            }, 200
         group = reference_verifier.fibre_group(candidate)
         work_unit = assignment.work_unit
         if not work_unit.first_group <= group < work_unit.end_group:
             state = "outside_assignment"
         elif reference_verifier.verifies(candidate, work_unit.campaign.target):
             state = "verified"
+            work_unit.verification_priority = True
         else:
             state = "invalid"
         report = CandidateReport(
@@ -490,18 +534,55 @@ def complete_assignment(node_id: uuid.UUID, assignment_id: uuid.UUID) -> Respons
     assignment = _assignment_owned_by(node, assignment_id)
     if isinstance(assignment, Response):
         return assignment
+    # Allocation locks campaign before assignments. Preserve that order here to
+    # avoid a completion/expiry deadlock, then reload and lock the owned attempt.
+    locked_campaign_id = database.session.scalar(
+        select(Campaign.id)
+        .where(Campaign.id == assignment.work_unit.campaign_id)
+        .with_for_update()
+    )
+    if locked_campaign_id is None:
+        raise RuntimeError("assignment campaign disappeared during completion")
+    assignment = _assignment_owned_by(node, assignment_id, for_update=True)
+    if isinstance(assignment, Response):
+        raise RuntimeError("assignment disappeared while acquiring completion lock")
     try:
         body = _json_object({"outcome", "candidates_tested", "elapsed_ms"})
-        if body["outcome"] not in {"not_found", "candidate_reported"}:
-            raise ValueError("outcome must be not_found or candidate_reported")
-        candidates_tested = _positive_integer(
+        if body["outcome"] not in {
+            "not_found",
+            "candidate_reported",
+            "execution_error",
+        }:
+            raise ValueError(
+                "outcome must be not_found, candidate_reported or execution_error"
+            )
+        candidates_tested = _nonnegative_integer(
             body["candidates_tested"], "candidates_tested"
         )
         elapsed_ms = _positive_integer(body["elapsed_ms"], "elapsed_ms")
-        if candidates_tested != assignment.work_unit.candidate_count:
+        if body["outcome"] != "execution_error" and (
+            candidates_tested != assignment.work_unit.candidate_count
+        ):
             raise ValueError(
                 "candidates_tested must equal the work unit candidate count"
             )
+        if (
+            body["outcome"] == "execution_error"
+            and candidates_tested > assignment.work_unit.candidate_count
+        ):
+            raise ValueError("candidates_tested exceeds the work unit candidate count")
+        verified_candidate = database.session.scalar(
+            select(CandidateReport.id).where(
+                CandidateReport.assignment_id == assignment.id,
+                CandidateReport.verification_state == "verified",
+            )
+        )
+        if body["outcome"] == "candidate_reported" and verified_candidate is None:
+            raise ValueError(
+                "candidate_reported requires a verified candidate for this assignment"
+            )
+        if body["outcome"] == "not_found" and verified_candidate is not None:
+            raise ValueError("not_found conflicts with a verified candidate report")
     except ValueError as error:
         return _problem(422, "invalid_request", "Invalid request", str(error))
 
@@ -512,43 +593,65 @@ def complete_assignment(node_id: uuid.UUID, assignment_id: uuid.UUID) -> Respons
             )
         )
         if existing is not None:
-            return {"accepted": existing.accepted, "state": assignment.state}, 200
+            if (
+                existing.outcome != body["outcome"]
+                or existing.candidates_tested != candidates_tested
+                or existing.elapsed_ms != elapsed_ms
+            ):
+                raise RequestConflictError(
+                    "assignment already has different immutable completion evidence"
+                )
+            return {
+                "accepted": existing.accepted,
+                "state": assignment.state,
+                "validation_state": assignment.work_unit.validation_state,
+            }, 200
 
         now = current_app.config["TIME_PROVIDER"]()
-        accepted = assignment.executor.trusted
         result = CompletionResult(
             assignment=assignment,
             outcome=body["outcome"],
             candidates_tested=candidates_tested,
             elapsed_ms=elapsed_ms,
-            accepted=accepted,
+            accepted=False,
         )
-        assignment.state = "completed"
+        assignment.state = (
+            "failed" if body["outcome"] == "execution_error" else "completed"
+        )
         assignment.completed_at = now
         assignment.executor.last_seen_at = now
-        work_unit = assignment.work_unit
-        validated_at = database.session.scalar(
-            select(WorkUnit.validated_at)
-            .where(WorkUnit.id == work_unit.id)
-            .with_for_update()
-        )
-        campaign = database.session.scalar(
-            select(Campaign)
-            .where(Campaign.id == work_unit.campaign_id)
-            .with_for_update()
-        )
-        if campaign is None:
-            raise RuntimeError("assignment campaign disappeared during completion")
-        if accepted and validated_at is None:
-            work_unit.validated_at = now
-            campaign.validated_candidates += work_unit.candidate_count
-            if node.first_accepted_result_at is None:
-                node.first_accepted_result_at = now
         database.session.add(result)
-        return {"accepted": accepted, "state": assignment.state}, 201
+        database.session.flush()
+        if body["outcome"] == "execution_error":
+            return {
+                "accepted": False,
+                "state": assignment.state,
+                "validation_state": assignment.work_unit.validation_state,
+            }, 201
+        outcome = evaluate_completion(
+            database.session,
+            result,
+            now,
+            current_app.config["AUDIT_RANDOM_PROVIDER"],
+        )
+        if outcome.accepted and node.first_accepted_result_at is None:
+            node.first_accepted_result_at = now
+        return {
+            "accepted": outcome.accepted,
+            "state": assignment.state,
+            "validation_state": outcome.work_unit_state,
+        }, 201
 
     try:
         return _idempotent(f"completion:{node.id}:{assignment.id}", body, operation)
+    except RequestConflictError as error:
+        database.session.rollback()
+        return _problem(
+            409,
+            "completion_conflict",
+            "Completion evidence conflict",
+            str(error),
+        )
     except ValueError as error:
         return _problem(422, "invalid_request", "Invalid request", str(error))
 

@@ -8,9 +8,10 @@ or allocated-candidate counters a second time.
 
 import datetime as dt
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.orm import Session
 
+from keysearcher_dash.integrity import needs_qualification, reputation_profile
 from keysearcher_dash.keyspace import end_for_candidate_budget
 from keysearcher_dash.models import (
     Assignment,
@@ -53,13 +54,97 @@ def _replacement_work_unit(
         .where(
             WorkUnit.campaign_id == campaign.id,
             WorkUnit.validated_at.is_(None),
-            Assignment.state == "expired",
+            Assignment.state.in_(["expired", "failed"]),
             ~WorkUnit.assignments.any(Assignment.state == "leased"),
             ~WorkUnit.assignments.any(
                 Assignment.executor.has(Executor.node_id == executor.node_id)
             ),
         )
         .order_by(Assignment.lease_expires_at, WorkUnit.created_at)
+        .with_for_update()
+        .limit(1)
+    )
+
+
+def _qualification_work_unit(
+    session: Session, campaign: Campaign, executor: Executor
+) -> WorkUnit | None:
+    """Select the smallest canonical WU not attempted by this node."""
+
+    return session.scalar(
+        select(WorkUnit)
+        .where(
+            WorkUnit.campaign_id == campaign.id,
+            WorkUnit.validation_state == "validated",
+            ~WorkUnit.assignments.any(
+                and_(
+                    Assignment.executor.has(Executor.node_id == executor.node_id),
+                    Assignment.backend_kind == executor.backend_kind,
+                    Assignment.worker_version == executor.worker_version,
+                )
+            ),
+        )
+        .order_by(WorkUnit.candidate_count, WorkUnit.created_at)
+        .with_for_update()
+        .limit(1)
+    )
+
+
+def _audit_work_unit(
+    session: Session, campaign: Campaign, executor: Executor
+) -> tuple[WorkUnit, str] | None:
+    """Select pending integrity work without revealing its purpose to workers."""
+
+    if executor.trusted:
+        permitted_states = ["disputed", "pending_audit"]
+    else:
+        permitted_states = ["pending_audit"]
+    work_unit = session.scalar(
+        select(WorkUnit)
+        .where(
+            WorkUnit.campaign_id == campaign.id,
+            WorkUnit.validation_state.in_(permitted_states),
+            ~WorkUnit.assignments.any(Assignment.state == "leased"),
+            ~WorkUnit.assignments.any(
+                Assignment.executor.has(Executor.node_id == executor.node_id)
+            ),
+        )
+        .order_by(
+            WorkUnit.validation_state,
+            WorkUnit.created_at,
+        )
+        .with_for_update()
+        .limit(1)
+    )
+    if work_unit is None:
+        return None
+    purpose = "resolution" if executor.trusted else "audit"
+    return work_unit, purpose
+
+
+def _candidate_verification_work_unit(
+    session: Session, campaign: Campaign, executor: Executor
+) -> WorkUnit | None:
+    """Select a candidate-bearing WU for one project-controlled rerun."""
+
+    if not executor.trusted:
+        return None
+    return session.scalar(
+        select(WorkUnit)
+        .where(
+            WorkUnit.campaign_id == campaign.id,
+            WorkUnit.verification_priority.is_(True),
+            ~WorkUnit.assignments.any(
+                and_(
+                    Assignment.state == "leased",
+                    Assignment.executor.has(Executor.trusted.is_(True)),
+                )
+            ),
+            ~WorkUnit.assignments.any(
+                Assignment.executor.has(Executor.node_id == executor.node_id)
+            ),
+        )
+        .order_by(WorkUnit.created_at)
         .with_for_update()
         .limit(1)
     )
@@ -118,6 +203,7 @@ def _lease_assignment(
     executor: Executor,
     now: dt.datetime,
     minimum_lease_seconds: int,
+    purpose: str,
 ) -> Assignment:
     rate = executor.measured_rate or 1
     predicted_seconds = max(1, work_unit.candidate_count // rate)
@@ -125,6 +211,9 @@ def _lease_assignment(
     assignment = Assignment(
         work_unit=work_unit,
         executor=executor,
+        purpose=purpose,
+        backend_kind=executor.backend_kind,
+        worker_version=executor.worker_version,
         lease_expires_at=now + dt.timedelta(seconds=lease_seconds),
         last_heartbeat_at=now,
     )
@@ -148,9 +237,68 @@ def allocate_work(
     if campaign is None:
         return None
     expire_leases(session, now)
+    existing_assignment = session.scalar(
+        select(Assignment)
+        .where(
+            Assignment.executor_id == executor.id,
+            Assignment.state == "leased",
+        )
+        .order_by(Assignment.leased_at)
+        .with_for_update()
+        .limit(1)
+    )
+    if existing_assignment is not None:
+        return existing_assignment
+
+    if not executor.trusted:
+        profile = reputation_profile(session, executor)
+        if needs_qualification(profile):
+            work_unit = _qualification_work_unit(session, campaign, executor)
+            if work_unit is None:
+                return None
+            return _lease_assignment(
+                session,
+                work_unit,
+                executor,
+                now,
+                minimum_lease_seconds,
+                "qualification",
+            )
+
+    candidate_work = _candidate_verification_work_unit(session, campaign, executor)
+    if candidate_work is not None:
+        return _lease_assignment(
+            session,
+            candidate_work,
+            executor,
+            now,
+            minimum_lease_seconds,
+            "resolution",
+        )
+
+    integrity_work = _audit_work_unit(session, campaign, executor)
+    if integrity_work is not None:
+        work_unit, purpose = integrity_work
+        return _lease_assignment(
+            session,
+            work_unit,
+            executor,
+            now,
+            minimum_lease_seconds,
+            purpose,
+        )
+
     work_unit = _replacement_work_unit(session, campaign, executor)
     if work_unit is None:
         work_unit = _new_primary_work_unit(session, campaign, executor)
     if work_unit is None:
         return None
-    return _lease_assignment(session, work_unit, executor, now, minimum_lease_seconds)
+    purpose = "reassignment" if work_unit.assignments else "primary"
+    return _lease_assignment(
+        session,
+        work_unit,
+        executor,
+        now,
+        minimum_lease_seconds,
+        purpose,
+    )

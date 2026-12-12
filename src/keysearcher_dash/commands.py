@@ -13,7 +13,13 @@ from flask import Flask
 from sqlalchemy import select
 
 from keysearcher_dash.database import database
-from keysearcher_dash.models import Campaign, CampaignShard, Executor
+from keysearcher_dash.models import (
+    AdministrativeEvent,
+    Campaign,
+    CampaignShard,
+    Executor,
+    Node,
+)
 from keysearcher_dash.reference import CANONICAL_GROUP_COUNT, reference_verifier
 from keysearcher_dash.schedule import (
     SCHEDULE_VERSION,
@@ -158,8 +164,31 @@ def init_commands(app: Flask) -> None:
         if executor is None:
             raise click.ClickException(f"executor does not exist: {executor_id}")
         executor.trusted = True
+        database.session.add(
+            AdministrativeEvent(
+                event_type="executor_trusted",
+                target_id=executor.id,
+            )
+        )
         database.session.commit()
         click.echo(f"trusted {executor.id}")
+
+    @app.cli.command("node-revoke")
+    @click.argument("node_id", type=click.UUID)
+    def node_revoke(node_id: uuid.UUID) -> None:
+        """Revoke one anonymous node credential and record the decision."""
+
+        node = database.session.get(Node, node_id)
+        if node is None:
+            raise click.ClickException(f"node does not exist: {node_id}")
+        if node.revoked_at is not None:
+            raise click.ClickException(f"node is already revoked: {node_id}")
+        node.revoked_at = app.config["TIME_PROVIDER"]()
+        database.session.add(
+            AdministrativeEvent(event_type="node_revoked", target_id=node.id)
+        )
+        database.session.commit()
+        click.echo(f"revoked {node.id}")
 
     @app.cli.command("lease-expire")
     def lease_expire() -> None:

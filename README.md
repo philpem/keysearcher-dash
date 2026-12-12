@@ -87,3 +87,40 @@ mark overdue leases explicitly. Allocation also performs this transition in its
 own transaction before preferring abandoned work for reassignment. A late result
 remains admissible, and authoritative duplicate completions increase exact
 coverage only once.
+
+## Integrity policy
+
+Trusted project-controlled executors create authoritative results immediately.
+Contributor reputation is scoped to the node, backend kind and worker version;
+changing a claimed build starts a separate probation profile. A contributor must
+match three previously validated work units before receiving primary work. These
+qualification and later audit assignments have the same API payload as ordinary
+work.
+
+A candidate accepted by the server's reference verifier immediately prioritizes
+its containing WU for a project-controlled rerun, even while the contributor is
+still finishing it. The trusted rerun is also indistinguishable on the worker
+API, and normal campaign allocation continues in parallel.
+
+After qualification, building profiles receive a 10% scripted-random audit rate
+and established profiles receive 5%. The random provider is injectable only as
+application configuration for deterministic tests. Contributor disagreement
+freezes a work unit until a trusted executor resolves it; contributor majority
+cannot resolve the dispute. A mismatch resets only the responsible build profile
+and quarantines its accepted work since its prior successful audit. Validation,
+reputation, quarantine, trust and revocation transitions are retained as
+append-only events.
+
+This is probabilistic protection, not proof that every negative result is true. A
+selective false negative on a WU that is not chosen for audit can remain
+undetected. The public progress total therefore means policy-validated coverage,
+not independently recomputed coverage. Operators should seed at least three
+short trusted WUs before inviting contributor nodes; otherwise probationary nodes
+correctly receive no work.
+
+Security-sensitive CLI operations are explicit and audited:
+
+```sh
+uv run flask --app keysearcher_dash executor-trust EXECUTOR_UUID
+uv run flask --app keysearcher_dash node-revoke NODE_UUID
+```

@@ -182,6 +182,11 @@ class WorkUnit(Base):
     __table_args__ = (
         CheckConstraint("end_group > first_group", name="work_unit_range_nonempty"),
         CheckConstraint("candidate_count > 0", name="work_unit_candidates_positive"),
+        CheckConstraint(
+            "validation_state IN ('unvalidated', 'pending_audit', 'validated', "
+            "'disputed', 'quarantined')",
+            name="work_unit_validation_state_valid",
+        ),
         UniqueConstraint("campaign_id", "first_group", "end_group"),
     )
 
@@ -197,6 +202,8 @@ class WorkUnit(Base):
         DateTime(timezone=True), default=lambda: dt.datetime.now(dt.UTC)
     )
     validated_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    validation_state: Mapped[str] = mapped_column(String(24), default="unvalidated")
+    verification_priority: Mapped[bool] = mapped_column(default=False)
 
     campaign: Mapped[Campaign] = relationship(back_populates="work_units")
     assignments: Mapped[list["Assignment"]] = relationship(back_populates="work_unit")
@@ -208,8 +215,17 @@ class Assignment(Base):
     __tablename__ = "assignment"
     __table_args__ = (
         CheckConstraint(
-            "state IN ('leased', 'completed', 'expired', 'cancelled')",
+            "state IN ('leased', 'completed', 'expired', 'cancelled', 'failed')",
             name="assignment_state_valid",
+        ),
+        CheckConstraint(
+            "purpose IN ('primary', 'qualification', 'audit', 'resolution', "
+            "'reassignment')",
+            name="assignment_purpose_valid",
+        ),
+        CheckConstraint(
+            "backend_kind IN ('cpu', 'cuda', 'fpga')",
+            name="assignment_backend_valid",
         ),
     )
 
@@ -221,6 +237,9 @@ class Assignment(Base):
         ForeignKey("executor.id", ondelete="RESTRICT"), index=True
     )
     state: Mapped[str] = mapped_column(String(16), default="leased")
+    purpose: Mapped[str] = mapped_column(String(16), default="primary")
+    backend_kind: Mapped[str] = mapped_column(String(16))
+    worker_version: Mapped[str] = mapped_column(String(64))
     leased_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: dt.datetime.now(dt.UTC)
     )
@@ -241,7 +260,7 @@ class CompletionResult(Base):
     __tablename__ = "completion_result"
     __table_args__ = (
         CheckConstraint(
-            "outcome IN ('not_found', 'candidate_reported')",
+            "outcome IN ('not_found', 'candidate_reported', 'execution_error')",
             name="completion_outcome_valid",
         ),
         CheckConstraint("elapsed_ms >= 0", name="completion_elapsed_nonnegative"),
@@ -258,11 +277,130 @@ class CompletionResult(Base):
     candidates_tested: Mapped[int] = mapped_column(BigInteger)
     elapsed_ms: Mapped[int] = mapped_column(BigInteger)
     accepted: Mapped[bool] = mapped_column(default=False)
+    validated_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    quarantined_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     received_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: dt.datetime.now(dt.UTC)
     )
 
     assignment: Mapped[Assignment] = relationship(back_populates="completion")
+
+
+class ReputationProfile(Base):
+    """Validation history for one node, backend kind and worker version."""
+
+    __tablename__ = "reputation_profile"
+    __table_args__ = (
+        UniqueConstraint("node_id", "backend_kind", "worker_version"),
+        CheckConstraint(
+            "state IN ('probation', 'building', 'established', 'reset')",
+            name="reputation_state_valid",
+        ),
+        CheckConstraint(
+            "successful_validations >= 0", name="reputation_successes_nonnegative"
+        ),
+        CheckConstraint(
+            "failed_validations >= 0", name="reputation_failures_nonnegative"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    node_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("node.id", ondelete="CASCADE"), index=True
+    )
+    backend_kind: Mapped[str] = mapped_column(String(16))
+    worker_version: Mapped[str] = mapped_column(String(64))
+    state: Mapped[str] = mapped_column(String(16), default="probation")
+    successful_validations: Mapped[int] = mapped_column(Integer, default=0)
+    failed_validations: Mapped[int] = mapped_column(Integer, default=0)
+    last_successful_audit_at: Mapped[dt.datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: dt.datetime.now(dt.UTC)
+    )
+    updated_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: dt.datetime.now(dt.UTC),
+        onupdate=lambda: dt.datetime.now(dt.UTC),
+    )
+
+
+class ValidationEvent(Base):
+    """Append-only explanation of an integrity-policy state transition."""
+
+    __tablename__ = "validation_event"
+    __table_args__ = (
+        CheckConstraint(
+            "event_type IN ('contributor_accepted', 'audit_requested', "
+            "'qualification_match', 'qualification_mismatch', 'audit_match', "
+            "'audit_mismatch', 'trusted_accepted', 'trusted_confirmation', "
+            "'result_quarantined', 'trusted_resolution', 'trusted_conflict', "
+            "'disputed_evidence', 'reputation_confirmed', 'reputation_reset')",
+            name="validation_event_type_valid",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    work_unit_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("work_unit.id", ondelete="CASCADE"), index=True
+    )
+    completion_result_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("completion_result.id", ondelete="SET NULL"), index=True
+    )
+    reputation_profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("reputation_profile.id", ondelete="SET NULL"), index=True
+    )
+    event_type: Mapped[str] = mapped_column(String(32))
+    previous_state: Mapped[str] = mapped_column(String(24))
+    new_state: Mapped[str] = mapped_column(String(24))
+    detail: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: dt.datetime.now(dt.UTC)
+    )
+
+
+class SecurityEvent(Base):
+    """Security-relevant protocol misuse without sensitive request content."""
+
+    __tablename__ = "security_event"
+    __table_args__ = (
+        CheckConstraint(
+            "event_type IN ('idempotency_conflict')",
+            name="security_event_type_valid",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    node_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("node.id", ondelete="SET NULL"), index=True
+    )
+    event_type: Mapped[str] = mapped_column(String(32))
+    scope: Mapped[str] = mapped_column(String(200))
+    detail: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: dt.datetime.now(dt.UTC)
+    )
+
+
+class AdministrativeEvent(Base):
+    """Append-only record of security-sensitive CLI state changes."""
+
+    __tablename__ = "administrative_event"
+    __table_args__ = (
+        CheckConstraint(
+            "event_type IN ('executor_trusted', 'node_revoked')",
+            name="administrative_event_type_valid",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    event_type: Mapped[str] = mapped_column(String(32))
+    target_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    detail: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: dt.datetime.now(dt.UTC)
+    )
 
 
 class CandidateReport(Base):

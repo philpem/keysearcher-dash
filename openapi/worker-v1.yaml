@@ -206,6 +206,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "422":
           $ref: "#/components/responses/InvalidRequest"
   /nodes/{node_id}/assignments/{assignment_id}/candidates:
@@ -225,6 +227,12 @@ paths:
             schema:
               $ref: "#/components/schemas/Candidate"
       responses:
+        "200":
+          description: Candidate was already retained for this assignment
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CandidateResult"
         "201":
           description: Candidate retained and checked
           content:
@@ -235,6 +243,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "422":
           $ref: "#/components/responses/InvalidRequest"
   /nodes/{node_id}/assignments/{assignment_id}/completion:
@@ -270,6 +280,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "422":
           $ref: "#/components/responses/InvalidRequest"
 components:
@@ -446,7 +458,7 @@ components:
           format: uuid
         state:
           type: string
-          enum: [leased, completed, expired, cancelled]
+          enum: [leased, completed, expired, cancelled, failed]
         lease_expires_at:
           type: string
           format: date-time
@@ -495,23 +507,26 @@ components:
       properties:
         outcome:
           type: string
-          enum: [not_found, candidate_reported]
+          enum: [not_found, candidate_reported, execution_error]
         candidates_tested:
           type: integer
-          minimum: 1
+          minimum: 0
         elapsed_ms:
           type: integer
           minimum: 1
     CompletionResult:
       type: object
       additionalProperties: false
-      required: [accepted, state]
+      required: [accepted, state, validation_state]
       properties:
         accepted:
           type: boolean
         state:
           type: string
-          enum: [completed]
+          enum: [completed, failed]
+        validation_state:
+          type: string
+          enum: [pending_audit, validated, disputed, quarantined]
     Problem:
       type: object
       additionalProperties: false

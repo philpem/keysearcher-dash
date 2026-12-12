@@ -13,7 +13,17 @@ from concurrent.futures import ThreadPoolExecutor
 from sqlalchemy import func, select
 
 from keysearcher_dash.database import database
-from keysearcher_dash.models import Assignment, Campaign, CompletionResult
+from keysearcher_dash.integrity import reputation_profile
+from keysearcher_dash.models import (
+    AdministrativeEvent,
+    Assignment,
+    Campaign,
+    CompletionResult,
+    Executor,
+    ReputationProfile,
+    SecurityEvent,
+    ValidationEvent,
+)
 
 KNOWN_GROUP = 0x12F684C26
 KNOWN_CANDIDATE = "23242526272829"
@@ -31,6 +41,16 @@ class FixedClock:
 
     def set(self, value: dt.datetime) -> None:
         self.value = value
+
+
+class ConstantRandom:
+    """Inject an exact audit-policy boundary without statistical assertions."""
+
+    def __init__(self, value: float):
+        self.value = value
+
+    def __call__(self) -> float:
+        return self.value
 
 
 def _identity() -> tuple[str, str, dict[str, str]]:
@@ -76,6 +96,20 @@ def _request_one_work(app, identity: tuple[str, str, dict[str, str]]):
             json={},
             headers=_idempotency(auth),
         )
+
+
+def _complete_not_found(client, identity, assignment):
+    node_id, _executor_id, auth = identity
+    return client.post(
+        f"/api/worker/v1/nodes/{node_id}/assignments/"
+        f"{assignment['assignment_id']}/completion",
+        json={
+            "outcome": "not_found",
+            "candidates_tested": assignment["candidate_count"],
+            "elapsed_ms": 1,
+        },
+        headers=_idempotency(auth),
+    )
 
 
 def test_trusted_cpu_vertical_slice_and_candidate_privacy(postgres_app) -> None:
@@ -169,7 +203,11 @@ def test_trusted_cpu_vertical_slice_and_candidate_privacy(postgres_app) -> None:
         headers=_idempotency(auth),
     )
     assert completed.status_code == 201
-    assert completed.json == {"accepted": True, "state": "completed"}
+    assert completed.json == {
+        "accepted": True,
+        "state": "completed",
+        "validation_state": "validated",
+    }
 
     page = client.get("/")
     assert b"Contributing nodes</dt><dd>1" in page.data
@@ -208,6 +246,29 @@ def test_credential_and_idempotency_fail_closed(postgres_app) -> None:
     assert wrong_secret.status_code == 401
     assert auth["Authorization"] not in wrong_secret.text
 
+    authenticated = client.put(
+        f"/api/worker/v1/nodes/{node_id}/executors/{executor_id}",
+        json={"backend_kind": "cpu", "worker_version": "test"},
+        headers=_idempotency(auth),
+    )
+    assert authenticated.status_code == 201
+    runner = postgres_app.test_cli_runner()
+    revoked = runner.invoke(args=["node-revoke", node_id])
+    assert revoked.exit_code == 0, revoked.output
+    assert (
+        client.get(f"/api/worker/v1/nodes/{node_id}", headers=auth).status_code == 401
+    )
+
+    with postgres_app.app_context():
+        security_events = list(database.session.scalars(select(SecurityEvent)))
+        administrative_events = list(
+            database.session.scalars(select(AdministrativeEvent))
+        )
+        assert len(security_events) == 1
+        assert security_events[0].event_type == "idempotency_conflict"
+        assert len(administrative_events) == 1
+        assert administrative_events[0].event_type == "node_revoked"
+
 
 def test_concurrent_work_requests_allocate_disjoint_intervals(postgres_app) -> None:
     runner = postgres_app.test_cli_runner()
@@ -237,6 +298,9 @@ def test_concurrent_work_requests_allocate_disjoint_intervals(postgres_app) -> N
     with postgres_app.test_client() as client:
         first_identity = _registered_executor(client)
         second_identity = _registered_executor(client)
+        for executor_id in (first_identity[1], second_identity[1]):
+            trusted = runner.invoke(args=["executor-trust", executor_id])
+            assert trusted.exit_code == 0, trusted.output
     with ThreadPoolExecutor(max_workers=2) as executor:
         first_future = executor.submit(_request_one_work, postgres_app, first_identity)
         second_future = executor.submit(
@@ -253,6 +317,12 @@ def test_concurrent_work_requests_allocate_disjoint_intervals(postgres_app) -> N
         for response in responses
     )
     assert intervals[0][1] <= intervals[1][0]
+    repeated = _request_one_work(postgres_app, first_identity)
+    assert repeated.status_code == 201
+    assert (
+        repeated.json["assignment"]["assignment_id"]
+        == responses[0].json["assignment"]["assignment_id"]
+    )
 
 
 def test_expired_work_is_reassigned_and_late_results_count_once(postgres_app) -> None:
@@ -296,7 +366,14 @@ def test_expired_work_is_reassigned_and_late_results_count_once(postgres_app) ->
         assert first_work.status_code == 201
         original = first_work.json["assignment"]
         lease_expiry = dt.datetime.fromisoformat(original["lease_expires_at"])
-        clock.set(lease_expiry + dt.timedelta(seconds=1))
+        clock.set(lease_expiry)
+        boundary_heartbeat = client.post(
+            f"/api/worker/v1/nodes/{first[0]}/assignments/"
+            f"{original['assignment_id']}/heartbeat",
+            json={"groups_completed": 0},
+            headers=_idempotency(first[2]),
+        )
+        assert boundary_heartbeat.status_code == 409
 
         replacement_work = _request_one_work(postgres_app, second)
         assert replacement_work.status_code == 201
@@ -352,3 +429,398 @@ def test_expired_work_is_reassigned_and_late_results_count_once(postgres_app) ->
         assert campaign.validated_candidates == original["candidate_count"]
         assert completion_count == 2
         assert attempt_count == 3
+
+
+def test_qualification_and_trusted_audit_are_indistinguishable_on_wire(
+    postgres_app,
+) -> None:
+    postgres_app.config["AUDIT_RANDOM_PROVIDER"] = ConstantRandom(0.0)
+    runner = postgres_app.test_cli_runner()
+    creation = runner.invoke(
+        args=[
+            "campaign-create",
+            "--slug",
+            "qualification",
+            "--name",
+            "Qualification policy",
+            "--kind",
+            "test",
+            "--target",
+            "ffffffffffffffff",
+            "--first-group",
+            str(KNOWN_GROUP + 100),
+            "--end-group",
+            str(KNOWN_GROUP + 106),
+            "--work-seconds",
+            "1",
+        ]
+    )
+    assert creation.exit_code == 0, creation.output
+    activation = runner.invoke(args=["campaign-activate", "qualification"])
+    assert activation.exit_code == 0, activation.output
+
+    with postgres_app.test_client() as client:
+        trusted = _registered_executor(client)
+        trusted_mark = runner.invoke(args=["executor-trust", trusted[1]])
+        assert trusted_mark.exit_code == 0, trusted_mark.output
+
+        canonical_work_ids: set[str] = set()
+        for _index in range(3):
+            work = _request_one_work(postgres_app, trusted)
+            assert work.status_code == 201
+            assignment = work.json["assignment"]
+            canonical_work_ids.add(assignment["work_unit_id"])
+            completed = _complete_not_found(client, trusted, assignment)
+            assert completed.status_code == 201
+            assert completed.json["accepted"] is True
+
+        contributor = _registered_executor(client)
+        qualification_work_ids: set[str] = set()
+        for _index in range(3):
+            work = _request_one_work(postgres_app, contributor)
+            assert work.status_code == 201
+            assignment = work.json["assignment"]
+            assert "purpose" not in assignment
+            qualification_work_ids.add(assignment["work_unit_id"])
+            completed = _complete_not_found(client, contributor, assignment)
+            assert completed.status_code == 201
+            assert completed.json["accepted"] is True
+        assert qualification_work_ids == canonical_work_ids
+
+        primary = _request_one_work(postgres_app, contributor)
+        assert primary.status_code == 201
+        primary_assignment = primary.json["assignment"]
+        pending = _complete_not_found(client, contributor, primary_assignment)
+        assert pending.status_code == 201
+        assert pending.json["accepted"] is False
+        assert pending.json["validation_state"] == "pending_audit"
+
+        trusted_audit = _request_one_work(postgres_app, trusted)
+        assert trusted_audit.status_code == 201
+        audit_assignment = trusted_audit.json["assignment"]
+        assert audit_assignment["work_unit_id"] == primary_assignment["work_unit_id"]
+        assert "purpose" not in audit_assignment
+        confirmed = _complete_not_found(client, trusted, audit_assignment)
+        assert confirmed.status_code == 201
+        assert confirmed.json["accepted"] is True
+
+        changed_build = client.put(
+            f"/api/worker/v1/nodes/{contributor[0]}/executors/{contributor[1]}",
+            json={"backend_kind": "cpu", "worker_version": "integration-test-v2"},
+            headers=_idempotency(contributor[2]),
+        )
+        assert changed_build.status_code == 200
+        new_build_work = _request_one_work(postgres_app, contributor)
+        assert new_build_work.status_code == 201
+        assert new_build_work.json["assignment"]["work_unit_id"] in canonical_work_ids
+
+    with postgres_app.app_context():
+        profiles = list(
+            database.session.scalars(
+                select(ReputationProfile).where(
+                    ReputationProfile.node_id == uuid.UUID(contributor[0])
+                )
+            )
+        )
+        profile = next(
+            item for item in profiles if item.worker_version == "integration-test"
+        )
+        new_profile = next(
+            item for item in profiles if item.worker_version == "integration-test-v2"
+        )
+        events = list(
+            database.session.scalars(
+                select(ValidationEvent).order_by(ValidationEvent.created_at)
+            )
+        )
+        assert profile.state == "building"
+        assert profile.successful_validations == 4
+        assert new_profile.state == "probation"
+        assert new_profile.successful_validations == 0
+        assert [event.event_type for event in events].count("qualification_match") == 3
+        assert events[-3].event_type == "audit_requested"
+        assert events[-2].event_type == "reputation_confirmed"
+        assert events[-1].event_type == "trusted_confirmation"
+
+
+def test_candidate_anomalies_deduplicate_and_assignment_ownership_is_private(
+    postgres_app,
+) -> None:
+    runner = postgres_app.test_cli_runner()
+    creation = runner.invoke(
+        args=[
+            "campaign-create",
+            "--slug",
+            "candidate-anomalies",
+            "--name",
+            "Candidate anomaly handling",
+            "--kind",
+            "test",
+            "--target",
+            KNOWN_TARGET,
+            "--first-group",
+            "0",
+            "--end-group",
+            "1",
+            "--work-seconds",
+            "1",
+        ]
+    )
+    assert creation.exit_code == 0, creation.output
+    activation = runner.invoke(args=["campaign-activate", "candidate-anomalies"])
+    assert activation.exit_code == 0, activation.output
+
+    with postgres_app.test_client() as client:
+        owner = _registered_executor(client)
+        stranger = _registered_executor(client)
+        trusted = runner.invoke(args=["executor-trust", owner[1]])
+        assert trusted.exit_code == 0, trusted.output
+        work = _request_one_work(postgres_app, owner)
+        assert work.status_code == 201
+        assignment = work.json["assignment"]
+        assignment_path = (
+            f"/api/worker/v1/nodes/{owner[0]}/assignments/{assignment['assignment_id']}"
+        )
+
+        enumerated = client.get(
+            f"/api/worker/v1/nodes/{stranger[0]}/assignments/"
+            f"{assignment['assignment_id']}",
+            headers=stranger[2],
+        )
+        assert enumerated.status_code == 404
+
+        invalid = client.post(
+            assignment_path + "/candidates",
+            json={"candidate": "00000000000000"},
+            headers=_idempotency(owner[2]),
+        )
+        assert invalid.status_code == 201
+        assert invalid.json["verification_state"] == "invalid"
+        duplicate = client.post(
+            assignment_path + "/candidates",
+            json={"candidate": "00000000000000"},
+            headers=_idempotency(owner[2]),
+        )
+        assert duplicate.status_code == 200
+        assert duplicate.json == invalid.json
+
+        misplaced = client.post(
+            assignment_path + "/candidates",
+            json={"candidate": KNOWN_CANDIDATE},
+            headers=_idempotency(owner[2]),
+        )
+        assert misplaced.status_code == 201
+        assert misplaced.json["verification_state"] == "outside_assignment"
+        malformed = client.post(
+            assignment_path + "/candidates",
+            json={"candidate": "not-a-key"},
+            headers=_idempotency(owner[2]),
+        )
+        assert malformed.status_code == 422
+
+        completed = _complete_not_found(client, owner, assignment)
+        assert completed.status_code == 201
+        assert completed.json["accepted"] is True
+        identical_completion = _complete_not_found(client, owner, assignment)
+        assert identical_completion.status_code == 200
+        assert identical_completion.json == completed.json
+        conflicting_completion = client.post(
+            assignment_path + "/completion",
+            json={
+                "outcome": "not_found",
+                "candidates_tested": assignment["candidate_count"],
+                "elapsed_ms": 2,
+            },
+            headers=_idempotency(owner[2]),
+        )
+        assert conflicting_completion.status_code == 409
+        assert conflicting_completion.json["code"] == "completion_conflict"
+        terminal_candidate = client.post(
+            assignment_path + "/candidates",
+            json={"candidate": "00000000000000"},
+            headers=_idempotency(owner[2]),
+        )
+        assert terminal_candidate.status_code == 409
+        terminal_heartbeat = client.post(
+            assignment_path + "/heartbeat",
+            json={"groups_completed": 1},
+            headers=_idempotency(owner[2]),
+        )
+        assert terminal_heartbeat.status_code == 409
+
+
+def test_execution_error_retains_evidence_and_reassigns_without_coverage(
+    postgres_app,
+) -> None:
+    runner = postgres_app.test_cli_runner()
+    creation = runner.invoke(
+        args=[
+            "campaign-create",
+            "--slug",
+            "execution-error",
+            "--name",
+            "Execution error recovery",
+            "--kind",
+            "test",
+            "--target",
+            "ffffffffffffffff",
+            "--first-group",
+            "0",
+            "--end-group",
+            "2",
+            "--work-seconds",
+            "1",
+        ]
+    )
+    assert creation.exit_code == 0, creation.output
+    activation = runner.invoke(args=["campaign-activate", "execution-error"])
+    assert activation.exit_code == 0, activation.output
+
+    with postgres_app.test_client() as client:
+        first = _registered_executor(client)
+        second = _registered_executor(client)
+        for executor_id in (first[1], second[1]):
+            trusted = runner.invoke(args=["executor-trust", executor_id])
+            assert trusted.exit_code == 0, trusted.output
+
+        initial = _request_one_work(postgres_app, first)
+        assert initial.status_code == 201
+        initial_assignment = initial.json["assignment"]
+        failed = client.post(
+            f"/api/worker/v1/nodes/{first[0]}/assignments/"
+            f"{initial_assignment['assignment_id']}/completion",
+            json={
+                "outcome": "execution_error",
+                "candidates_tested": 0,
+                "elapsed_ms": 1,
+            },
+            headers=_idempotency(first[2]),
+        )
+        assert failed.status_code == 201
+        assert failed.json == {
+            "accepted": False,
+            "state": "failed",
+            "validation_state": "unvalidated",
+        }
+
+        replacement = _request_one_work(postgres_app, second)
+        assert replacement.status_code == 201
+        replacement_assignment = replacement.json["assignment"]
+        assert (
+            replacement_assignment["work_unit_id"] == initial_assignment["work_unit_id"]
+        )
+        completed = _complete_not_found(client, second, replacement_assignment)
+        assert completed.status_code == 201
+        assert completed.json["accepted"] is True
+
+    with postgres_app.app_context():
+        campaign = database.session.scalar(
+            select(Campaign).where(Campaign.slug == "execution-error")
+        )
+        results = list(database.session.scalars(select(CompletionResult)))
+        assert campaign is not None
+        assert (
+            campaign.validated_candidates == replacement_assignment["candidate_count"]
+        )
+        assert {result.outcome for result in results} == {
+            "execution_error",
+            "not_found",
+        }
+
+
+def test_verified_candidate_prioritizes_indistinguishable_trusted_rerun(
+    postgres_app,
+) -> None:
+    runner = postgres_app.test_cli_runner()
+    creation = runner.invoke(
+        args=[
+            "campaign-create",
+            "--slug",
+            "candidate-priority",
+            "--name",
+            "Candidate priority",
+            "--kind",
+            "test",
+            "--target",
+            KNOWN_TARGET,
+            "--first-group",
+            str(KNOWN_GROUP),
+            "--end-group",
+            str(KNOWN_GROUP + 2),
+            "--work-seconds",
+            "1",
+        ]
+    )
+    assert creation.exit_code == 0, creation.output
+    activation = runner.invoke(args=["campaign-activate", "candidate-priority"])
+    assert activation.exit_code == 0, activation.output
+
+    with postgres_app.test_client() as client:
+        contributor = _registered_executor(client)
+        verifier = _registered_executor(client)
+        trusted = runner.invoke(args=["executor-trust", verifier[1]])
+        assert trusted.exit_code == 0, trusted.output
+        with postgres_app.app_context():
+            executor = database.session.get(Executor, uuid.UUID(contributor[1]))
+            assert executor is not None
+            profile = reputation_profile(database.session, executor)
+            profile.state = "building"
+            profile.successful_validations = 3
+            database.session.commit()
+
+        primary = _request_one_work(postgres_app, contributor)
+        assert primary.status_code == 201
+        primary_assignment = primary.json["assignment"]
+        candidate = client.post(
+            f"/api/worker/v1/nodes/{contributor[0]}/assignments/"
+            f"{primary_assignment['assignment_id']}/candidates",
+            json={"candidate": KNOWN_CANDIDATE},
+            headers=_idempotency(contributor[2]),
+        )
+        assert candidate.status_code == 201
+        assert candidate.json["verification_state"] == "verified"
+
+        priority = _request_one_work(postgres_app, verifier)
+        assert priority.status_code == 201
+        priority_assignment = priority.json["assignment"]
+        assert priority_assignment["work_unit_id"] == primary_assignment["work_unit_id"]
+        assert "purpose" not in priority_assignment
+        verifier_candidate = client.post(
+            f"/api/worker/v1/nodes/{verifier[0]}/assignments/"
+            f"{priority_assignment['assignment_id']}/candidates",
+            json={"candidate": KNOWN_CANDIDATE},
+            headers=_idempotency(verifier[2]),
+        )
+        assert verifier_candidate.status_code == 201
+        verified = client.post(
+            f"/api/worker/v1/nodes/{verifier[0]}/assignments/"
+            f"{priority_assignment['assignment_id']}/completion",
+            json={
+                "outcome": "candidate_reported",
+                "candidates_tested": priority_assignment["candidate_count"],
+                "elapsed_ms": 1,
+            },
+            headers=_idempotency(verifier[2]),
+        )
+        assert verified.status_code == 201
+        assert verified.json["accepted"] is True
+
+        contributor_completion = client.post(
+            f"/api/worker/v1/nodes/{contributor[0]}/assignments/"
+            f"{primary_assignment['assignment_id']}/completion",
+            json={
+                "outcome": "candidate_reported",
+                "candidates_tested": primary_assignment["candidate_count"],
+                "elapsed_ms": 2,
+            },
+            headers=_idempotency(contributor[2]),
+        )
+        assert contributor_completion.status_code == 201
+        assert contributor_completion.json["accepted"] is True
+
+    with postgres_app.app_context():
+        campaign = database.session.scalar(
+            select(Campaign).where(Campaign.slug == "candidate-priority")
+        )
+        assert campaign is not None
+        assert campaign.validated_candidates == primary_assignment["candidate_count"]
