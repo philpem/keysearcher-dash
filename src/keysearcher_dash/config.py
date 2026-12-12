@@ -10,6 +10,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from keysearcher_dash.clock import utc_now
+
 
 class ConfigurationError(RuntimeError):
     """Raised when required process configuration is absent or inconsistent."""
@@ -82,6 +84,9 @@ def load_config(environment: Mapping[str, str] | None = None) -> dict[str, Any]:
         "NODE_CREDENTIAL_PEPPER": _credential_pepper(values, deployment),
         "TRUSTED_HOSTS": _trusted_hosts(values, deployment),
         "MAX_CONTENT_LENGTH": 64 * 1024,
+        "TIME_PROVIDER": utc_now,
+        "MINIMUM_LEASE_SECONDS": 3600,
+        "HEARTBEAT_INTERVAL_SECONDS": 60,
         "REFERENCE_LIBRARY_PATH": values.get(
             "KEYSEARCHER_REFERENCE_LIBRARY", str(_DEFAULT_REFERENCE_LIBRARY)
         ),

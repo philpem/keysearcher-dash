@@ -5,6 +5,7 @@ administrator web security boundary is implemented. Commands validate complete
 state transitions and commit atomically; operators never need to edit tables.
 """
 
+import secrets
 import uuid
 
 import click
@@ -12,8 +13,14 @@ from flask import Flask
 from sqlalchemy import select
 
 from keysearcher_dash.database import database
-from keysearcher_dash.models import Campaign, Executor
+from keysearcher_dash.models import Campaign, CampaignShard, Executor
 from keysearcher_dash.reference import CANONICAL_GROUP_COUNT, reference_verifier
+from keysearcher_dash.schedule import (
+    SCHEDULE_VERSION,
+    SUPPORTED_ORDERS,
+    compile_schedule,
+)
+from keysearcher_dash.scheduler import expire_leases
 
 
 def _parse_hex(value: str, byte_count: int, label: str) -> bytes:
@@ -37,6 +44,21 @@ def init_commands(app: Flask) -> None:
     @click.option("--first-group", type=click.IntRange(min=0), required=True)
     @click.option("--end-group", type=click.IntRange(min=1), required=True)
     @click.option("--work-seconds", type=click.IntRange(min=1), default=900)
+    @click.option(
+        "--traversal-order",
+        type=click.Choice(sorted(SUPPORTED_ORDERS)),
+        default="sequential",
+    )
+    @click.option(
+        "--traversal-seed",
+        help="Optional 32-byte hexadecimal seed for permuted traversal.",
+    )
+    @click.option(
+        "--shard-candidates",
+        type=click.IntRange(min=1),
+        default=100_000_000_000,
+        help="Approximate candidates per immutable traversal shard.",
+    )
     def campaign_create(
         slug: str,
         display_name: str,
@@ -45,13 +67,25 @@ def init_commands(app: Flask) -> None:
         first_group: int,
         end_group: int,
         work_seconds: int,
+        traversal_order: str,
+        traversal_seed: str | None,
+        shard_candidates: int,
     ) -> None:
-        """Create one sequential draft campaign."""
+        """Create one draft campaign with immutable traversal policy."""
 
         if first_group >= end_group or end_group > CANONICAL_GROUP_COUNT:
             raise click.ClickException("campaign fibre range is invalid")
         if database.session.scalar(select(Campaign).where(Campaign.slug == slug)):
             raise click.ClickException(f"campaign slug already exists: {slug}")
+        seed = (
+            _parse_hex(traversal_seed, 32, "traversal seed")
+            if traversal_seed is not None
+            else None
+        )
+        if traversal_order != "permuted" and seed is not None:
+            raise click.ClickException(
+                "a traversal seed is valid only for permuted traversal"
+            )
         campaign = Campaign(
             slug=slug,
             display_name=display_name,
@@ -61,7 +95,10 @@ def init_commands(app: Flask) -> None:
             end_group=end_group,
             current_group=first_group,
             requested_work_seconds=work_seconds,
-            traversal_order="sequential",
+            traversal_order=traversal_order,
+            traversal_seed=seed,
+            schedule_version=SCHEDULE_VERSION,
+            shard_candidate_target=shard_candidates,
         )
         database.session.add(campaign)
         database.session.commit()
@@ -87,6 +124,27 @@ def init_commands(app: Flask) -> None:
         )
         if active is not None:
             raise click.ClickException(f"campaign is already active: {active.slug}")
+        if campaign.traversal_order == "permuted" and campaign.traversal_seed is None:
+            campaign.traversal_seed = secrets.token_bytes(32)
+        schedule = compile_schedule(
+            campaign.first_group,
+            campaign.end_group,
+            campaign.shard_candidate_target,
+            campaign.traversal_order,
+            campaign.traversal_seed,
+        )
+        campaign.shards.extend(
+            CampaignShard(
+                order_index=shard.order_index,
+                first_group=shard.first_group,
+                end_group=shard.end_group,
+                candidate_count=shard.candidate_count,
+            )
+            for shard in schedule.shards
+        )
+        campaign.schedule_hash = schedule.schedule_hash
+        campaign.current_shard_order = 0
+        campaign.current_group = schedule.shards[0].first_group
         campaign.state = "active"
         database.session.commit()
         click.echo(f"activated {campaign.id}")
@@ -102,3 +160,11 @@ def init_commands(app: Flask) -> None:
         executor.trusted = True
         database.session.commit()
         click.echo(f"trusted {executor.id}")
+
+    @app.cli.command("lease-expire")
+    def lease_expire() -> None:
+        """Expire overdue assignments for periodic recovery maintenance."""
+
+        expired = expire_leases(database.session, app.config["TIME_PROVIDER"]())
+        database.session.commit()
+        click.echo(f"expired {expired} assignment(s)")

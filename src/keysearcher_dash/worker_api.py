@@ -7,7 +7,6 @@ reuse of an idempotency key is visible rather than silently accepted.
 """
 
 import base64
-import datetime as dt
 import hashlib
 import hmac
 import json
@@ -33,6 +32,7 @@ from keysearcher_dash.models import (
     WorkUnit,
 )
 from keysearcher_dash.reference import reference_verifier
+from keysearcher_dash.scheduler import allocate_work
 
 worker_api = Blueprint("worker_api", __name__, url_prefix="/api/worker/v1")
 
@@ -306,7 +306,7 @@ def register_executor(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
         else:
             executor.backend_kind = backend_kind
             executor.worker_version = worker_version
-            executor.last_seen_at = dt.datetime.now(dt.UTC)
+            executor.last_seen_at = current_app.config["TIME_PROVIDER"]()
         return {
             "executor_id": str(executor.id),
             "backend_kind": executor.backend_kind,
@@ -341,34 +341,13 @@ def report_benchmark(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
 
     def operation() -> tuple[JsonObject, int]:
         executor.measured_rate = rate
-        executor.last_seen_at = dt.datetime.now(dt.UTC)
+        executor.last_seen_at = current_app.config["TIME_PROVIDER"]()
         return {"candidates_per_second": rate}, 200
 
     try:
         return _idempotent(f"benchmark:{node.id}:{executor.id}", body, operation)
     except ValueError as error:
         return _problem(422, "invalid_request", "Invalid request", str(error))
-
-
-def _sized_end_group(campaign: Campaign, rate: int) -> int:
-    """Choose the largest complete-fibre interval near the time budget."""
-
-    first = campaign.current_group or campaign.first_group
-    desired = rate * campaign.requested_work_seconds
-    lower = first + 1
-    upper = campaign.end_group
-    first_prefix = reference_verifier.candidate_prefix(first)
-    while lower < upper:
-        middle = (lower + upper + 1) // 2
-        count = reference_verifier.candidate_prefix(middle) - first_prefix
-        if count <= desired:
-            lower = middle
-        else:
-            upper = middle - 1
-    # A single large fibre may exceed the target. Always make forward progress.
-    if reference_verifier.candidate_prefix(lower) - first_prefix > desired:
-        return first + 1
-    return lower
 
 
 @worker_api.post("/nodes/<uuid:node_id>/executors/<uuid:executor_id>/work")
@@ -387,50 +366,32 @@ def request_work(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
         return _problem(409, "benchmark_required", "Benchmark required")
 
     def operation() -> tuple[JsonObject, int]:
-        campaign = database.session.scalar(
-            select(Campaign).where(Campaign.state == "active").with_for_update()
+        now = current_app.config["TIME_PROVIDER"]()
+        assignment = allocate_work(
+            database.session,
+            executor,
+            now,
+            current_app.config["MINIMUM_LEASE_SECONDS"],
         )
-        if campaign is None:
+        if assignment is None:
             return {"assignment": None, "retry_after_seconds": 30}, 200
-        first_group = campaign.current_group or campaign.first_group
-        if first_group >= campaign.end_group:
-            return {"assignment": None, "retry_after_seconds": 30}, 200
-        end_group = _sized_end_group(campaign, executor.measured_rate or 1)
-        candidate_count = reference_verifier.candidate_count(first_group, end_group)
-        now = dt.datetime.now(dt.UTC)
-        predicted_seconds = max(1, candidate_count // (executor.measured_rate or 1))
-        lease_seconds = max(3600, predicted_seconds * 4)
-        work_unit = WorkUnit(
-            campaign=campaign,
-            first_group=first_group,
-            end_group=end_group,
-            candidate_count=candidate_count,
-            generator_version=campaign.work_generator_version,
-        )
-        assignment = Assignment(
-            work_unit=work_unit,
-            executor=executor,
-            lease_expires_at=now + dt.timedelta(seconds=lease_seconds),
-            last_heartbeat_at=now,
-        )
-        database.session.add_all([work_unit, assignment])
-        campaign.current_group = end_group
-        campaign.allocated_candidates += candidate_count
-        executor.last_seen_at = now
-        database.session.flush()
+        work_unit = assignment.work_unit
+        campaign = work_unit.campaign
         return {
             "assignment": {
                 "assignment_id": str(assignment.id),
                 "work_unit_id": str(work_unit.id),
                 "campaign_id": str(campaign.id),
-                "campaign_version": 1,
+                "campaign_version": campaign.schedule_version,
                 "target": campaign.target.hex(),
-                "first_group": first_group,
-                "end_group": end_group,
-                "candidate_count": candidate_count,
+                "first_group": work_unit.first_group,
+                "end_group": work_unit.end_group,
+                "candidate_count": work_unit.candidate_count,
                 "generator_version": campaign.work_generator_version,
                 "lease_expires_at": assignment.lease_expires_at.isoformat(),
-                "heartbeat_interval_seconds": 60,
+                "heartbeat_interval_seconds": current_app.config[
+                    "HEARTBEAT_INTERVAL_SECONDS"
+                ],
             }
         }, 201
 
@@ -460,7 +421,7 @@ def heartbeat(node_id: uuid.UUID, assignment_id: uuid.UUID) -> Response:
         return _problem(422, "invalid_request", "Invalid request", str(error))
 
     def operation() -> tuple[JsonObject, int]:
-        now = dt.datetime.now(dt.UTC)
+        now = current_app.config["TIME_PROVIDER"]()
         assignment.last_heartbeat_at = now
         assignment.executor.last_seen_at = now
         return {
@@ -553,7 +514,7 @@ def complete_assignment(node_id: uuid.UUID, assignment_id: uuid.UUID) -> Respons
         if existing is not None:
             return {"accepted": existing.accepted, "state": assignment.state}, 200
 
-        now = dt.datetime.now(dt.UTC)
+        now = current_app.config["TIME_PROVIDER"]()
         accepted = assignment.executor.trusted
         result = CompletionResult(
             assignment=assignment,
@@ -566,9 +527,21 @@ def complete_assignment(node_id: uuid.UUID, assignment_id: uuid.UUID) -> Respons
         assignment.completed_at = now
         assignment.executor.last_seen_at = now
         work_unit = assignment.work_unit
-        if accepted and work_unit.validated_at is None:
+        validated_at = database.session.scalar(
+            select(WorkUnit.validated_at)
+            .where(WorkUnit.id == work_unit.id)
+            .with_for_update()
+        )
+        campaign = database.session.scalar(
+            select(Campaign)
+            .where(Campaign.id == work_unit.campaign_id)
+            .with_for_update()
+        )
+        if campaign is None:
+            raise RuntimeError("assignment campaign disappeared during completion")
+        if accepted and validated_at is None:
             work_unit.validated_at = now
-            work_unit.campaign.validated_candidates += work_unit.candidate_count
+            campaign.validated_candidates += work_unit.candidate_count
             if node.first_accepted_result_at is None:
                 node.first_accepted_result_at = now
         database.session.add(result)

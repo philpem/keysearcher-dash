@@ -3,8 +3,9 @@
 Control plane, worker API and dashboard for the distributed CMD05 key search.
 The CPU vertical slice provides campaign administration, anonymous bearer-
 authenticated nodes, executor benchmarks, transactional allocation, heartbeats,
-private server-side candidate verification, trusted completion accounting and a
-disclosure-safe public status page.
+durable lease recovery, immutable traversal schedules, private server-side
+candidate verification, trusted completion accounting and a disclosure-safe
+public status page.
 
 ## Local setup
 
@@ -42,6 +43,11 @@ uv run ruff format --check .
 uv run pytest
 ```
 
+The lease and concurrent-allocation tests require a disposable PostgreSQL
+database. Set `KEYSEARCHER_DATABASE_URL` to that test database before running
+pytest; the fixture clears its application tables between tests. Never point the
+test suite at a development or production database.
+
 The application exposes `/health/live` for process liveness and `/health/ready`
 for database readiness. Neither endpoint returns configuration or exception
 details.
@@ -57,7 +63,8 @@ uv run flask --app keysearcher_dash campaign-create \
   --slug known-key --name 'Known-key test' --kind test \
   --target d79f844a0369d048 \
   --first-group 5090331686 --end-group 5090331688 \
-  --work-seconds 1
+  --work-seconds 1 \
+  --traversal-order sequential
 uv run flask --app keysearcher_dash campaign-activate known-key
 uv run flask --app keysearcher_dash executor-trust EXECUTOR_UUID
 ```
@@ -67,3 +74,16 @@ result is authoritative for coverage; contributor results remain evidence until
 the milestone-3 audit and quorum policy validates them. Verified candidate bytes
 are retained privately and the public `/` page reports only that a withheld
 candidate exists.
+
+Traversal may be `sequential`, `outside_in`, or `permuted`. The latter generates
+a cryptographically random seed at activation unless `--traversal-seed` supplies
+a reproducible 32-byte hexadecimal value. Every policy compiles once into
+candidate-balanced contiguous shards, so workers still execute ordinary ranges
+without per-key traversal overhead. The stored schedule hash commits to the
+ordered ranges and policy inputs.
+
+Run `flask --app keysearcher_dash lease-expire` from periodic host maintenance to
+mark overdue leases explicitly. Allocation also performs this transition in its
+own transaction before preferring abandoned work for reassignment. A late result
+remains admissible, and authoritative duplicate completions increase exact
+coverage only once.

@@ -45,6 +45,9 @@ class Campaign(Base):
         CheckConstraint(
             "requested_work_seconds > 0", name="campaign_work_seconds_positive"
         ),
+        CheckConstraint(
+            "shard_candidate_target > 0", name="campaign_shard_target_positive"
+        ),
         Index(
             "uq_campaign_one_active",
             "state",
@@ -64,6 +67,10 @@ class Campaign(Base):
     traversal_order: Mapped[str] = mapped_column(String(32), default="sequential")
     traversal_seed: Mapped[bytes | None] = mapped_column(LargeBinary(32))
     schedule_hash: Mapped[bytes | None] = mapped_column(LargeBinary(32))
+    schedule_version: Mapped[int] = mapped_column(Integer, default=1)
+    shard_candidate_target: Mapped[int] = mapped_column(
+        BigInteger, default=100_000_000_000
+    )
     work_generator_version: Mapped[int] = mapped_column(Integer, default=1)
     requested_work_seconds: Mapped[int] = mapped_column(Integer, default=900)
     state: Mapped[str] = mapped_column(String(16), default="draft")

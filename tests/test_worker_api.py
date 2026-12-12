@@ -6,12 +6,31 @@ public HTTP and CLI surfaces instead of invoking scheduler internals.
 """
 
 import base64
+import datetime as dt
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+
+from sqlalchemy import func, select
+
+from keysearcher_dash.database import database
+from keysearcher_dash.models import Assignment, Campaign, CompletionResult
 
 KNOWN_GROUP = 0x12F684C26
 KNOWN_CANDIDATE = "23242526272829"
 KNOWN_TARGET = "d79f844a0369d048"
+
+
+class FixedClock:
+    """Mutable deterministic clock used without real sleeps."""
+
+    def __init__(self, value: dt.datetime):
+        self.value = value
+
+    def now(self) -> dt.datetime:
+        return self.value
+
+    def set(self, value: dt.datetime) -> None:
+        self.value = value
 
 
 def _identity() -> tuple[str, str, dict[str, str]]:
@@ -234,3 +253,102 @@ def test_concurrent_work_requests_allocate_disjoint_intervals(postgres_app) -> N
         for response in responses
     )
     assert intervals[0][1] <= intervals[1][0]
+
+
+def test_expired_work_is_reassigned_and_late_results_count_once(postgres_app) -> None:
+    clock = FixedClock(dt.datetime(2026, 1, 1, tzinfo=dt.UTC))
+    postgres_app.config.update(
+        TIME_PROVIDER=clock.now,
+        MINIMUM_LEASE_SECONDS=10,
+    )
+    runner = postgres_app.test_cli_runner()
+    creation = runner.invoke(
+        args=[
+            "campaign-create",
+            "--slug",
+            "lease-recovery",
+            "--name",
+            "Lease recovery",
+            "--kind",
+            "test",
+            "--target",
+            KNOWN_TARGET,
+            "--first-group",
+            str(KNOWN_GROUP),
+            "--end-group",
+            str(KNOWN_GROUP + 2),
+            "--work-seconds",
+            "1",
+        ]
+    )
+    assert creation.exit_code == 0, creation.output
+    activation = runner.invoke(args=["campaign-activate", "lease-recovery"])
+    assert activation.exit_code == 0, activation.output
+
+    with postgres_app.test_client() as client:
+        first = _registered_executor(client)
+        second = _registered_executor(client)
+        for executor_id in (first[1], second[1]):
+            trusted = runner.invoke(args=["executor-trust", executor_id])
+            assert trusted.exit_code == 0, trusted.output
+
+        first_work = _request_one_work(postgres_app, first)
+        assert first_work.status_code == 201
+        original = first_work.json["assignment"]
+        lease_expiry = dt.datetime.fromisoformat(original["lease_expires_at"])
+        clock.set(lease_expiry + dt.timedelta(seconds=1))
+
+        replacement_work = _request_one_work(postgres_app, second)
+        assert replacement_work.status_code == 201
+        replacement = replacement_work.json["assignment"]
+        assert replacement["work_unit_id"] == original["work_unit_id"]
+        assert replacement["assignment_id"] != original["assignment_id"]
+
+        original_status = client.get(
+            f"/api/worker/v1/nodes/{first[0]}/assignments/{original['assignment_id']}",
+            headers=first[2],
+        )
+        assert original_status.json["state"] == "expired"
+
+        late_completion = client.post(
+            f"/api/worker/v1/nodes/{first[0]}/assignments/"
+            f"{original['assignment_id']}/completion",
+            json={
+                "outcome": "not_found",
+                "candidates_tested": original["candidate_count"],
+                "elapsed_ms": 1_000,
+            },
+            headers=_idempotency(first[2]),
+        )
+        assert late_completion.status_code == 201
+        assert late_completion.json["accepted"] is True
+
+        replacement_completion = client.post(
+            f"/api/worker/v1/nodes/{second[0]}/assignments/"
+            f"{replacement['assignment_id']}/completion",
+            json={
+                "outcome": "not_found",
+                "candidates_tested": replacement["candidate_count"],
+                "elapsed_ms": 900,
+            },
+            headers=_idempotency(second[2]),
+        )
+        assert replacement_completion.status_code == 201
+        assert replacement_completion.json["accepted"] is True
+
+        next_work = _request_one_work(postgres_app, second)
+        assert next_work.status_code == 201
+        assert next_work.json["assignment"]["work_unit_id"] != original["work_unit_id"]
+
+    with postgres_app.app_context():
+        campaign = database.session.scalar(
+            select(Campaign).where(Campaign.slug == "lease-recovery")
+        )
+        completion_count = database.session.scalar(
+            select(func.count(CompletionResult.id))
+        )
+        attempt_count = database.session.scalar(select(func.count(Assignment.id)))
+        assert campaign is not None
+        assert campaign.validated_candidates == original["candidate_count"]
+        assert completion_count == 2
+        assert attempt_count == 3
