@@ -22,6 +22,7 @@ from keysearcher_dash.models import (
     Campaign,
     CampaignShard,
     CandidateReport,
+    DiagnosticResult,
     Executor,
     Node,
     ValidationEvent,
@@ -590,14 +591,43 @@ def init_commands(app: Flask) -> None:
         executors = database.session.scalars(query).all()
         click.echo(
             "executor_id\tnode_id\tbackend\tworker_version\tmeasured_rate\t"
-            "trusted\tlast_seen_at"
+            "generation\ttrusted\tlast_seen_at"
         )
         for executor in executors:
             click.echo(
                 f"{executor.id}\t{executor.node_id}\t{executor.backend_kind}\t"
                 f"{_terminal_field(executor.worker_version)}\t"
                 f"{executor.measured_rate or '-'}\t"
+                f"{executor.configuration_generation}\t"
                 f"{str(executor.trusted).lower()}\t{executor.last_seen_at.isoformat()}"
+            )
+
+    @app.cli.command("diagnostic-result-list")
+    @click.option("--executor", "executor_id", type=click.UUID)
+    def diagnostic_result_list(executor_id: uuid.UUID | None) -> None:
+        """List immutable backend health-check evidence."""
+
+        query = select(DiagnosticResult).order_by(
+            DiagnosticResult.completed_at, DiagnosticResult.id
+        )
+        if executor_id is not None:
+            query = query.where(DiagnosticResult.executor_id == executor_id)
+        results = database.session.scalars(query).all()
+        click.echo(
+            "completed_at\texecutor_id\tgeneration\tdiagnostic_id\toutcome\t"
+            "candidate\tpassed"
+        )
+        for result in results:
+            candidate = (
+                result.reported_candidate.hex()
+                if result.reported_candidate is not None
+                else "-"
+            )
+            click.echo(
+                f"{result.completed_at.isoformat()}\t{result.executor_id}\t"
+                f"{result.configuration_generation}\t{result.vector_id}\t"
+                f"{result.reported_outcome}\t{candidate}\t"
+                f"{str(result.passed).lower()}"
             )
 
     @app.cli.command("administrative-event-list")

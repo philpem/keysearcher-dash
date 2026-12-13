@@ -109,8 +109,41 @@ def simulate_false_negative(
         credential,
     )
     _require_status("benchmark", status, 200)
-    status, work_response = _request(server, executor_path + "/work", {}, credential)
-    _require_status("work allocation", status, 201)
+    while True:
+        status, work_response = _request(
+            server, executor_path + "/work", {}, credential
+        )
+        _require_status("diagnostic allocation", status, 201)
+        diagnostic = work_response.get("diagnostic")
+        if diagnostic is None:
+            break
+        active_campaign_id = diagnostic.get("active_campaign_id")
+        if expected_campaign_id is not None and active_campaign_id != str(
+            expected_campaign_id
+        ):
+            raise RuntimeError(
+                "refusing diagnostic fault injection: active campaign "
+                f"{active_campaign_id!r} does not match {expected_campaign_id}"
+            )
+        diagnostic_id = diagnostic["diagnostic_id"]
+        status, result = _request(
+            server,
+            executor_path + f"/diagnostics/{diagnostic_id}",
+            {
+                "configuration_generation": diagnostic["configuration_generation"],
+                "outcome": "not_found",
+            },
+            credential,
+        )
+        _require_status("false diagnostic completion", status, 201)
+        if not result["passed"]:
+            return {
+                "node_id": node_id,
+                "executor_id": executor_id,
+                "diagnostic_id": diagnostic_id,
+                "passed": "false",
+            }
+
     assignment = work_response["assignment"]
     assignment_id = assignment["assignment_id"]
     completion_path = (

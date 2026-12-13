@@ -153,6 +153,22 @@ with a bounded moving average, allowing CPU, CUDA and FPGA executors to converge
 on similarly timed work without allowing one timing report to create an extreme
 next assignment. Short qualification and test jobs do not affect the estimate.
 
+Before an executor configuration receives campaign work, the server issues two
+small known-answer diagnostics in random order: one range containing a known
+candidate and one known-empty range. The client runs these through its selected
+CPU, CUDA or FPGA backend and must report both the expected outcome and exact
+candidate. A backend or claimed-version change clears the benchmark, advances a
+configuration generation and requires both diagnostics again. A failed result
+blocks that generation. Diagnostic evidence is stored separately from campaign
+coverage, reputation and contributor statistics.
+
+The worker version is an unauthenticated client claim. It is useful for grouping
+fault reports and triggering diagnostics after an operator upgrades a worker,
+but it cannot prove which binary is running and must never grant trust. Likewise,
+known-answer diagnostics detect common software and hardware faults; a malicious
+client can recognize or fabricate them, so real-work audits remain the integrity
+control for contributor negatives.
+
 ## Integrity policy
 
 Trusted project-controlled executors create authoritative results immediately.
@@ -194,6 +210,7 @@ uv run flask --app keysearcher_dash campaign-resume CAMPAIGN_SLUG
 uv run flask --app keysearcher_dash campaign-cancel CAMPAIGN_SLUG
 uv run flask --app keysearcher_dash node-list
 uv run flask --app keysearcher_dash executor-list
+uv run flask --app keysearcher_dash diagnostic-result-list --executor EXECUTOR_UUID
 uv run flask --app keysearcher_dash executor-trust EXECUTOR_UUID
 uv run flask --app keysearcher_dash executor-untrust EXECUTOR_UUID
 uv run flask --app keysearcher_dash node-revoke NODE_UUID

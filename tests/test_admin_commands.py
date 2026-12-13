@@ -15,6 +15,7 @@ from keysearcher_dash.database import database
 from keysearcher_dash.models import (
     AdministrativeEvent,
     Campaign,
+    DiagnosticResult,
     Executor,
     Node,
     WorkUnit,
@@ -187,6 +188,18 @@ def test_node_and_executor_inspection_omits_credentials_and_trust_is_retry_safe(
             )
         )
         database.session.commit()
+        database.session.add(
+            DiagnosticResult(
+                executor_id=executor_id,
+                configuration_generation=0,
+                vector_id="known-negative-v1",
+                reported_outcome="not_found",
+                reported_candidate=None,
+                passed=True,
+                completed_at=now,
+            )
+        )
+        database.session.commit()
 
     runner = postgres_app.test_cli_runner()
     node_listing = runner.invoke(args=["node-list"])
@@ -201,6 +214,12 @@ def test_node_and_executor_inspection_omits_credentials_and_trust_is_retry_safe(
     assert "admin-test/1 forged-column" in executor_listing.output
     assert "admin-test/1\tforged-column" not in executor_listing.output
     assert "1234" in executor_listing.output
+    assert "\t0\tfalse\t" in executor_listing.output
+    diagnostic_listing = runner.invoke(
+        args=["diagnostic-result-list", "--executor", str(executor_id)]
+    )
+    assert diagnostic_listing.exit_code == 0, diagnostic_listing.output
+    assert "known-negative-v1\tnot_found\t-\ttrue" in diagnostic_listing.output
 
     trusted = runner.invoke(args=["executor-trust", str(executor_id)])
     assert trusted.exit_code == 0, trusted.output

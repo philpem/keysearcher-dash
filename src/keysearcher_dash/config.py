@@ -90,6 +90,7 @@ def load_config(environment: Mapping[str, str] | None = None) -> dict[str, Any]:
         "MINIMUM_LEASE_SECONDS": 3600,
         "HEARTBEAT_INTERVAL_SECONDS": 60,
         "AUDIT_RANDOM_PROVIDER": secrets.SystemRandom().random,
+        "DIAGNOSTIC_CHOICE_PROVIDER": secrets.SystemRandom().choice,
         "RATE_LIMIT_TIME_PROVIDER": time.monotonic,
         "RATE_LIMIT_MAXIMUM_KEYS": 10_000,
         "WORKER_SOURCE_REQUESTS_PER_MINUTE": 600,

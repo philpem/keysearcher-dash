@@ -29,9 +29,8 @@ from keysearcher_dash.models import (
     Campaign,
     CandidateReport,
     CompletionResult,
+    DiagnosticResult,
     Executor,
-    ReputationProfile,
-    ValidationEvent,
     WorkUnit,
 )
 
@@ -223,9 +222,11 @@ def test_real_worker_and_false_negative_simulator(postgres_app, tmp_path: Path) 
 
         search_output = _run_worker(worker, server_url, state_path)
         assert "found 1" in search_output
+        assert "Passed backend diagnostic known-positive-v1" in search_output
+        assert "Passed backend diagnostic known-negative-v1" in search_output
         simulator_transcript = _run_false_negative_simulator(server_url)
-        assert simulator_transcript["accepted"] == "false"
-        assert simulator_transcript["validation_state"] == "validated"
+        assert simulator_transcript["passed"] == "false"
+        assert simulator_transcript["diagnostic_id"] == "known-positive-v1"
     finally:
         server.shutdown()
         server.server_close()
@@ -239,31 +240,28 @@ def test_real_worker_and_false_negative_simulator(postgres_app, tmp_path: Path) 
         report = database.session.scalar(select(CandidateReport))
         completions = database.session.scalars(select(CompletionResult)).all()
         work_unit = database.session.scalar(select(WorkUnit))
-        simulator_profile = database.session.scalar(
-            select(ReputationProfile).where(
-                ReputationProfile.worker_version == "fault-simulator/1"
-            )
-        )
-        event_types = set(database.session.scalars(select(ValidationEvent.event_type)))
+        diagnostic_results = list(database.session.scalars(select(DiagnosticResult)))
         assert campaign is not None
         assert report is not None
         assert work_unit is not None
-        assert simulator_profile is not None
-        assert len(completions) == 2
-        trusted_completion = next(item for item in completions if item.accepted)
-        false_completion = next(item for item in completions if not item.accepted)
+        assert len(completions) == 1
+        trusted_completion = completions[0]
         assert report.candidate_key == KNOWN_CANDIDATE
         assert report.verification_state == "verified"
         assert report.disclosed_at is None
         assert trusted_completion.outcome == "candidate_reported"
-        assert false_completion.outcome == "not_found"
         assert work_unit.validation_state == "validated"
         assert campaign.validated_candidates == work_unit.candidate_count
-        assert simulator_profile.state == "reset"
-        assert simulator_profile.successful_validations == 0
-        assert simulator_profile.failed_validations == 1
-        assert "qualification_mismatch" in event_types
-        assert "reputation_reset" in event_types
+        trusted_diagnostics = [result for result in diagnostic_results if result.passed]
+        failed_diagnostics = [
+            result for result in diagnostic_results if not result.passed
+        ]
+        assert {result.vector_id for result in trusted_diagnostics} == {
+            "known-positive-v1",
+            "known-negative-v1",
+        }
+        assert len(failed_diagnostics) == 1
+        assert failed_diagnostics[0].vector_id == "known-positive-v1"
 
 
 @pytest.mark.staging

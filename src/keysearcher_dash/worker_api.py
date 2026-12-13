@@ -21,12 +21,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 
 from keysearcher_dash.database import database
+from keysearcher_dash.diagnostics import DIAGNOSTIC_BY_ID, DIAGNOSTIC_VECTORS
 from keysearcher_dash.integrity import evaluate_completion
 from keysearcher_dash.models import (
     Assignment,
     Campaign,
     CandidateReport,
     CompletionResult,
+    DiagnosticResult,
     Executor,
     IdempotencyRecord,
     Node,
@@ -233,8 +235,12 @@ def _idempotent(scope: str, body: JsonObject, operation: Mutation) -> Response:
     )
 
 
-def _executor_owned_by(node: Node, executor_id: uuid.UUID) -> Executor | Response:
-    executor = database.session.get(Executor, executor_id)
+def _executor_owned_by(
+    node: Node, executor_id: uuid.UUID, *, for_update: bool = False
+) -> Executor | Response:
+    """Resolve an owned executor, optionally locking configuration changes."""
+
+    executor = database.session.get(Executor, executor_id, with_for_update=for_update)
     if executor is None or executor.node_id != node.id:
         return _problem(404, "executor_not_found", "Executor not found")
     return executor
@@ -319,7 +325,7 @@ def register_executor(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
         return _problem(422, "invalid_request", "Invalid request", str(error))
 
     def operation() -> tuple[JsonObject, int]:
-        executor = database.session.get(Executor, executor_id)
+        executor = database.session.get(Executor, executor_id, with_for_update=True)
         status = 200
         if executor is None:
             executor = Executor(
@@ -333,13 +339,21 @@ def register_executor(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
         elif executor.node_id != node.id:
             raise RequestConflictError("executor identity belongs to another node")
         else:
+            configuration_changed = (
+                executor.backend_kind != backend_kind
+                or executor.worker_version != worker_version
+            )
             executor.backend_kind = backend_kind
             executor.worker_version = worker_version
+            if configuration_changed:
+                executor.configuration_generation += 1
+                executor.measured_rate = None
             executor.last_seen_at = current_app.config["TIME_PROVIDER"]()
         return {
             "executor_id": str(executor.id),
             "backend_kind": executor.backend_kind,
             "worker_version": executor.worker_version,
+            "configuration_generation": executor.configuration_generation,
             "trusted": executor.trusted,
         }, status
 
@@ -359,7 +373,7 @@ def report_benchmark(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
     node = _authenticate_node(node_id)
     if isinstance(node, Response):
         return node
-    executor = _executor_owned_by(node, executor_id)
+    executor = _executor_owned_by(node, executor_id, for_update=True)
     if isinstance(executor, Response):
         return executor
     try:
@@ -385,7 +399,7 @@ def request_work(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
     node = _authenticate_node(node_id)
     if isinstance(node, Response):
         return node
-    executor = _executor_owned_by(node, executor_id)
+    executor = _executor_owned_by(node, executor_id, for_update=True)
     if isinstance(executor, Response):
         return executor
     try:
@@ -397,6 +411,51 @@ def request_work(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
 
     def operation() -> tuple[JsonObject, int]:
         now = current_app.config["TIME_PROVIDER"]()
+        diagnostic_results = database.session.scalars(
+            select(DiagnosticResult).where(
+                DiagnosticResult.executor_id == executor.id,
+                DiagnosticResult.configuration_generation
+                == executor.configuration_generation,
+            )
+        ).all()
+        failed = next(
+            (result for result in diagnostic_results if not result.passed), None
+        )
+        if failed is not None:
+            raise RequestConflictError(
+                f"diagnostic {failed.vector_id} failed for this executor configuration"
+            )
+        completed_vectors = {result.vector_id for result in diagnostic_results}
+        pending_vectors = [
+            vector
+            for vector in DIAGNOSTIC_VECTORS
+            if vector.vector_id not in completed_vectors
+        ]
+        if pending_vectors:
+            vector = current_app.config["DIAGNOSTIC_CHOICE_PROVIDER"](pending_vectors)
+            active_campaign_id = database.session.scalar(
+                select(Campaign.id).where(Campaign.state == "active")
+            )
+            return {
+                "diagnostic": {
+                    "diagnostic_id": vector.vector_id,
+                    "configuration_generation": executor.configuration_generation,
+                    "target": vector.target.hex(),
+                    "first_group": vector.first_group,
+                    "end_group": vector.end_group,
+                    "candidate_count": reference_verifier.candidate_count(
+                        vector.first_group, vector.end_group
+                    ),
+                    # This remains outside campaign accounting. The identifier
+                    # lets the deliberately faulty remote harness prove it is
+                    # aimed at an explicitly selected staging campaign.
+                    "active_campaign_id": (
+                        str(active_campaign_id)
+                        if active_campaign_id is not None
+                        else None
+                    ),
+                }
+            }, 201
         assignment = allocate_work(
             database.session,
             executor,
@@ -427,6 +486,115 @@ def request_work(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
 
     try:
         return _idempotent(f"work:{node.id}:{executor.id}", body, operation)
+    except RequestConflictError as error:
+        database.session.rollback()
+        return _problem(
+            409,
+            "diagnostic_failed",
+            "Executor diagnostic failed",
+            str(error),
+        )
+    except ValueError as error:
+        return _problem(422, "invalid_request", "Invalid request", str(error))
+
+
+@worker_api.post(
+    "/nodes/<uuid:node_id>/executors/<uuid:executor_id>/diagnostics/<vector_id>"
+)
+def complete_diagnostic(
+    node_id: uuid.UUID, executor_id: uuid.UUID, vector_id: str
+) -> Response:
+    """Retain one immutable known-answer result for an executor generation."""
+
+    node = _authenticate_node(node_id)
+    if isinstance(node, Response):
+        return node
+    executor = _executor_owned_by(node, executor_id, for_update=True)
+    if isinstance(executor, Response):
+        return executor
+    vector = DIAGNOSTIC_BY_ID.get(vector_id)
+    if vector is None:
+        return _problem(404, "diagnostic_not_found", "Diagnostic not found")
+    try:
+        body = _json_object({"configuration_generation", "outcome"}, {"candidate"})
+        generation = _nonnegative_integer(
+            body["configuration_generation"], "configuration_generation"
+        )
+        outcome = body["outcome"]
+        if outcome not in {"not_found", "candidate_reported"}:
+            raise ValueError("outcome must be not_found or candidate_reported")
+        candidate_text = body.get("candidate")
+        if outcome == "candidate_reported":
+            if (
+                not isinstance(candidate_text, str)
+                or re.fullmatch(r"[0-9A-Fa-f]{14}", candidate_text) is None
+            ):
+                raise ValueError(
+                    "candidate_reported requires a seven-byte hexadecimal candidate"
+                )
+            candidate = bytes.fromhex(candidate_text)
+        else:
+            if candidate_text is not None:
+                raise ValueError("not_found cannot include a candidate")
+            candidate = None
+    except (TypeError, ValueError) as error:
+        return _problem(422, "invalid_request", "Invalid request", str(error))
+
+    def operation() -> tuple[JsonObject, int]:
+        if generation != executor.configuration_generation:
+            raise RequestConflictError(
+                "executor configuration changed while the diagnostic was running"
+            )
+        existing = database.session.scalar(
+            select(DiagnosticResult).where(
+                DiagnosticResult.executor_id == executor.id,
+                DiagnosticResult.configuration_generation == generation,
+                DiagnosticResult.vector_id == vector.vector_id,
+            )
+        )
+        if existing is not None:
+            if (
+                existing.reported_outcome != outcome
+                or existing.reported_candidate != candidate
+            ):
+                raise RequestConflictError(
+                    "diagnostic already has different immutable evidence"
+                )
+            return {"passed": existing.passed}, 200
+
+        if vector.expected_candidate is None:
+            passed = outcome == "not_found"
+        else:
+            passed = outcome == "candidate_reported" and candidate == (
+                vector.expected_candidate
+            )
+        now = current_app.config["TIME_PROVIDER"]()
+        database.session.add(
+            DiagnosticResult(
+                executor=executor,
+                configuration_generation=generation,
+                vector_id=vector.vector_id,
+                reported_outcome=outcome,
+                reported_candidate=candidate,
+                passed=passed,
+                completed_at=now,
+            )
+        )
+        executor.last_seen_at = now
+        return {"passed": passed}, 201
+
+    try:
+        return _idempotent(
+            f"diagnostic:{node.id}:{executor.id}:{vector.vector_id}", body, operation
+        )
+    except RequestConflictError as error:
+        database.session.rollback()
+        return _problem(
+            409,
+            "diagnostic_conflict",
+            "Diagnostic evidence conflict",
+            str(error),
+        )
     except ValueError as error:
         return _problem(422, "invalid_request", "Invalid request", str(error))
 

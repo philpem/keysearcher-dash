@@ -146,11 +146,49 @@ paths:
               schema:
                 $ref: "#/components/schemas/NoWork"
         "201":
-          description: Work leased
+          description: Campaign work leased or a backend diagnostic issued
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/WorkResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/InvalidRequest"
+  /nodes/{node_id}/executors/{executor_id}/diagnostics/{diagnostic_id}:
+    post:
+      operationId: completeDiagnostic
+      summary: Submit immutable evidence from one server-issued backend diagnostic
+      security:
+        - nodeBearer: []
+      parameters:
+        - $ref: "#/components/parameters/NodeId"
+        - $ref: "#/components/parameters/ExecutorId"
+        - $ref: "#/components/parameters/DiagnosticId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DiagnosticEvidence"
+      responses:
+        "200":
+          description: Identical diagnostic evidence already retained
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DiagnosticResult"
+        "201":
+          description: Diagnostic evidence retained and evaluated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DiagnosticResult"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "404":
@@ -319,6 +357,14 @@ components:
       schema:
         type: string
         format: uuid
+    DiagnosticId:
+      name: diagnostic_id
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 32
   schemas:
     NodeRegistration:
       type: object
@@ -357,10 +403,18 @@ components:
           type: string
           minLength: 1
           maxLength: 64
+          description: >-
+            Unauthenticated client claim used for diagnostics and fault
+            isolation; it is not proof of the running binary.
     Executor:
       type: object
       additionalProperties: false
-      required: [executor_id, backend_kind, worker_version, trusted]
+      required:
+        - executor_id
+        - backend_kind
+        - worker_version
+        - configuration_generation
+        - trusted
       properties:
         executor_id:
           type: string
@@ -372,6 +426,9 @@ components:
           type: string
           minLength: 1
           maxLength: 64
+        configuration_generation:
+          type: integer
+          minimum: 0
         trusted:
           type: boolean
     Benchmark:
@@ -394,12 +451,83 @@ components:
           type: integer
           minimum: 1
     WorkResponse:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [assignment]
+          properties:
+            assignment:
+              $ref: "#/components/schemas/Assignment"
+        - type: object
+          additionalProperties: false
+          required: [diagnostic]
+          properties:
+            diagnostic:
+              $ref: "#/components/schemas/Diagnostic"
+    Diagnostic:
       type: object
       additionalProperties: false
-      required: [assignment]
+      required:
+        - diagnostic_id
+        - configuration_generation
+        - target
+        - first_group
+        - end_group
+        - candidate_count
+        - active_campaign_id
       properties:
-        assignment:
-          $ref: "#/components/schemas/Assignment"
+        diagnostic_id:
+          type: string
+          maxLength: 32
+        configuration_generation:
+          type: integer
+          minimum: 0
+        target:
+          type: string
+          pattern: "^[0-9a-f]{16}$"
+        first_group:
+          type: integer
+          minimum: 0
+        end_group:
+          type: integer
+          minimum: 1
+        candidate_count:
+          type: integer
+          minimum: 1
+        active_campaign_id:
+          type: [string, "null"]
+          format: uuid
+          description: Safety context for remote fault-injection tests only.
+    DiagnosticEvidence:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [configuration_generation, outcome]
+          properties:
+            configuration_generation:
+              type: integer
+              minimum: 0
+            outcome:
+              const: not_found
+        - type: object
+          additionalProperties: false
+          required: [configuration_generation, outcome, candidate]
+          properties:
+            configuration_generation:
+              type: integer
+              minimum: 0
+            outcome:
+              const: candidate_reported
+            candidate:
+              type: string
+              pattern: "^[0-9A-Fa-f]{14}$"
+    DiagnosticResult:
+      type: object
+      additionalProperties: false
+      required: [passed]
+      properties:
+        passed:
+          type: boolean
     Assignment:
       type: object
       additionalProperties: false

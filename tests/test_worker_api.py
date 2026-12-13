@@ -65,7 +65,46 @@ def _idempotency(headers: dict[str, str]) -> dict[str, str]:
     return {**headers, "Idempotency-Key": str(uuid.uuid4())}
 
 
-def _registered_executor(client) -> tuple[str, str, dict[str, str]]:
+def _complete_executor_diagnostics(client, identity) -> None:
+    """Pass every server-driven health check without requesting campaign work."""
+
+    node_id, executor_id, auth = identity
+    completed: set[str] = set()
+    while len(completed) < 2:
+        response = client.post(
+            f"/api/worker/v1/nodes/{node_id}/executors/{executor_id}/work",
+            json={},
+            headers=_idempotency(auth),
+        )
+        assert response.status_code == 201
+        diagnostic = response.json["diagnostic"]
+        diagnostic_id = diagnostic["diagnostic_id"]
+        if diagnostic_id == "known-positive-v1":
+            evidence = {
+                "configuration_generation": diagnostic["configuration_generation"],
+                "outcome": "candidate_reported",
+                "candidate": KNOWN_CANDIDATE,
+            }
+        else:
+            assert diagnostic_id == "known-negative-v1"
+            evidence = {
+                "configuration_generation": diagnostic["configuration_generation"],
+                "outcome": "not_found",
+            }
+        result = client.post(
+            f"/api/worker/v1/nodes/{node_id}/executors/{executor_id}/diagnostics/"
+            f"{diagnostic_id}",
+            json=evidence,
+            headers=_idempotency(auth),
+        )
+        assert result.status_code == 201
+        assert result.json["passed"] is True
+        completed.add(diagnostic_id)
+
+
+def _registered_executor(
+    client, *, complete_diagnostics: bool = True
+) -> tuple[str, str, dict[str, str]]:
     node_id, credential, auth = _identity()
     registration = client.post(
         "/api/worker/v1/nodes",
@@ -86,7 +125,10 @@ def _registered_executor(client) -> tuple[str, str, dict[str, str]]:
         headers=_idempotency(auth),
     )
     assert benchmark.status_code == 200
-    return node_id, executor_id, auth
+    identity = node_id, executor_id, auth
+    if complete_diagnostics:
+        _complete_executor_diagnostics(client, identity)
+    return identity
 
 
 def _request_one_work(app, identity: tuple[str, str, dict[str, str]]):
@@ -132,6 +174,84 @@ def test_benchmark_rejects_rate_larger_than_keyspace(postgres_app) -> None:
 
     assert response.status_code == 422
     assert response.json["code"] == "invalid_request"
+
+
+def test_failed_diagnostic_blocks_work_until_configuration_changes(
+    postgres_app,
+) -> None:
+    postgres_app.config["DIAGNOSTIC_CHOICE_PROVIDER"] = lambda vectors: next(
+        (vector for vector in vectors if vector.vector_id == "known-positive-v1"),
+        vectors[0],
+    )
+    runner = postgres_app.test_cli_runner()
+    creation = runner.invoke(
+        args=[
+            "campaign-create",
+            "--slug",
+            "diagnostic-gate",
+            "--name",
+            "Diagnostic gate",
+            "--kind",
+            "test",
+            "--target",
+            KNOWN_TARGET,
+            "--first-group",
+            str(KNOWN_GROUP),
+            "--end-group",
+            str(KNOWN_GROUP + 4),
+            "--work-seconds",
+            "1",
+        ]
+    )
+    assert creation.exit_code == 0, creation.output
+    activation = runner.invoke(args=["campaign-activate", "diagnostic-gate"])
+    assert activation.exit_code == 0, activation.output
+
+    with postgres_app.test_client() as client:
+        identity = _registered_executor(client, complete_diagnostics=False)
+        node_id, executor_id, auth = identity
+        work_path = f"/api/worker/v1/nodes/{node_id}/executors/{executor_id}/work"
+        diagnostic = client.post(work_path, json={}, headers=_idempotency(auth)).json[
+            "diagnostic"
+        ]
+        assert diagnostic["diagnostic_id"] == "known-positive-v1"
+        failed = client.post(
+            f"/api/worker/v1/nodes/{node_id}/executors/{executor_id}/diagnostics/"
+            "known-positive-v1",
+            json={
+                "configuration_generation": 0,
+                "outcome": "not_found",
+            },
+            headers=_idempotency(auth),
+        )
+        assert failed.status_code == 201
+        assert failed.json["passed"] is False
+        blocked = client.post(work_path, json={}, headers=_idempotency(auth))
+        assert blocked.status_code == 409
+        assert blocked.json["code"] == "diagnostic_failed"
+
+        changed = client.put(
+            f"/api/worker/v1/nodes/{node_id}/executors/{executor_id}",
+            json={"backend_kind": "cpu", "worker_version": "integration-test-v2"},
+            headers=_idempotency(auth),
+        )
+        assert changed.status_code == 200
+        assert changed.json["configuration_generation"] == 1
+        benchmark_required = client.post(work_path, json={}, headers=_idempotency(auth))
+        assert benchmark_required.status_code == 409
+        assert benchmark_required.json["code"] == "benchmark_required"
+        benchmark = client.post(
+            f"/api/worker/v1/nodes/{node_id}/executors/{executor_id}/benchmark",
+            json={"candidates_per_second": 1},
+            headers=_idempotency(auth),
+        )
+        assert benchmark.status_code == 200
+        trusted = runner.invoke(args=["executor-trust", executor_id])
+        assert trusted.exit_code == 0, trusted.output
+        _complete_executor_diagnostics(client, identity)
+        ordinary_work = client.post(work_path, json={}, headers=_idempotency(auth))
+        assert ordinary_work.status_code == 201
+        assert "assignment" in ordinary_work.json
     with postgres_app.app_context():
         executor = database.session.get(Executor, uuid.UUID(executor_id))
         assert executor is not None
@@ -199,6 +319,7 @@ def test_trusted_cpu_vertical_slice_and_candidate_privacy(postgres_app) -> None:
         headers=_idempotency(auth),
     )
     assert benchmark.status_code == 200
+    _complete_executor_diagnostics(client, (node_id, executor_id, auth))
     work = client.post(
         f"/api/worker/v1/nodes/{node_id}/executors/{executor_id}/work",
         json={},
@@ -644,6 +765,14 @@ def test_qualification_and_trusted_audit_are_indistinguishable_on_wire(
             headers=_idempotency(contributor[2]),
         )
         assert changed_build.status_code == 200
+        benchmark = client.post(
+            f"/api/worker/v1/nodes/{contributor[0]}/executors/{contributor[1]}"
+            "/benchmark",
+            json={"candidates_per_second": 1},
+            headers=_idempotency(contributor[2]),
+        )
+        assert benchmark.status_code == 200
+        _complete_executor_diagnostics(client, contributor)
         new_build_work = _request_one_work(postgres_app, contributor)
         assert new_build_work.status_code == 201
         assert new_build_work.json["assignment"]["work_unit_id"] in canonical_work_ids

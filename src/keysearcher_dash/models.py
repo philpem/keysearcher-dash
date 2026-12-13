@@ -169,6 +169,10 @@ class Executor(Base):
             "measured_rate IS NULL OR measured_rate > 0",
             name="executor_rate_positive",
         ),
+        CheckConstraint(
+            "configuration_generation >= 0",
+            name="executor_configuration_generation_nonnegative",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
@@ -178,6 +182,7 @@ class Executor(Base):
     backend_kind: Mapped[str] = mapped_column(String(16))
     worker_version: Mapped[str] = mapped_column(String(64))
     measured_rate: Mapped[int | None] = mapped_column(BigInteger)
+    configuration_generation: Mapped[int] = mapped_column(Integer, default=0)
     trusted: Mapped[bool] = mapped_column(default=False)
     registered_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: dt.datetime.now(dt.UTC)
@@ -188,6 +193,51 @@ class Executor(Base):
 
     node: Mapped[Node] = relationship(back_populates="executors")
     assignments: Mapped[list["Assignment"]] = relationship(back_populates="executor")
+    diagnostic_results: Mapped[list["DiagnosticResult"]] = relationship(
+        back_populates="executor", cascade="all, delete-orphan"
+    )
+
+
+class DiagnosticResult(Base):
+    """Immutable result of one server-driven backend health check."""
+
+    __tablename__ = "diagnostic_result"
+    __table_args__ = (
+        UniqueConstraint("executor_id", "configuration_generation", "vector_id"),
+        CheckConstraint(
+            "reported_outcome IN ('not_found', 'candidate_reported')",
+            name="diagnostic_result_outcome_valid",
+        ),
+        CheckConstraint(
+            "configuration_generation >= 0",
+            name="diagnostic_result_generation_nonnegative",
+        ),
+        CheckConstraint(
+            "reported_candidate IS NULL OR octet_length(reported_candidate) = 7",
+            name="diagnostic_result_candidate_length",
+        ),
+        CheckConstraint(
+            "(reported_outcome = 'not_found' AND reported_candidate IS NULL) OR "
+            "(reported_outcome = 'candidate_reported' AND "
+            "reported_candidate IS NOT NULL)",
+            name="diagnostic_result_candidate_matches_outcome",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    executor_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("executor.id", ondelete="CASCADE"), index=True
+    )
+    configuration_generation: Mapped[int] = mapped_column(Integer)
+    vector_id: Mapped[str] = mapped_column(String(32))
+    reported_outcome: Mapped[str] = mapped_column(String(24))
+    reported_candidate: Mapped[bytes | None] = mapped_column(LargeBinary(7))
+    passed: Mapped[bool] = mapped_column()
+    completed_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: dt.datetime.now(dt.UTC)
+    )
+
+    executor: Mapped[Executor] = relationship(back_populates="diagnostic_results")
 
 
 class WorkUnit(Base):
