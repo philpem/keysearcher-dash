@@ -9,15 +9,18 @@ import datetime as dt
 import json
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from keysearcher_dash.database import database
 from keysearcher_dash.models import (
     AdministrativeEvent,
+    Assignment,
     Campaign,
+    CompletionResult,
     DiagnosticResult,
     Executor,
     Node,
+    ValidationEvent,
     WorkUnit,
 )
 
@@ -252,3 +255,204 @@ def test_node_and_executor_inspection_omits_credentials_and_trust_is_retry_safe(
         assert event_types.count("executor_trusted") == 1
         assert event_types.count("executor_untrusted") == 1
         assert event_types.count("node_revoked") == 1
+
+
+def test_backend_results_can_be_identified_and_flagged_for_trusted_rework(
+    postgres_app,
+) -> None:
+    """A backend defect quarantines only its immutable assignment snapshots."""
+
+    now = dt.datetime(2026, 12, 13, tzinfo=dt.UTC)
+    fingerprint = "hip1-configuration-class"
+    with postgres_app.app_context():
+        campaign = Campaign(
+            slug="backend-rework",
+            display_name="Backend rework test",
+            kind="test",
+            target=b"\xff" * 8,
+            first_group=0,
+            end_group=2,
+            current_group=2,
+            requested_work_seconds=1,
+            state="paused",
+            validated_candidates=20,
+        )
+        suspect_node = Node(id=uuid.uuid4(), credential_digest=b"s" * 32)
+        independent_node = Node(id=uuid.uuid4(), credential_digest=b"i" * 32)
+        suspect_executor = Executor(
+            id=uuid.uuid4(),
+            node=suspect_node,
+            backend_kind="hip",
+            worker_version="test-worker/1",
+            backend_version="hip-bitslice-v1",
+            configuration_fingerprint=fingerprint,
+            configuration_generation=3,
+            measured_rate=1,
+        )
+        independent_executor = Executor(
+            id=uuid.uuid4(),
+            node=independent_node,
+            backend_kind="cpu",
+            worker_version="test-worker/1",
+            backend_version="cpu-test-v1",
+            configuration_fingerprint="cpu-test-class",
+            configuration_generation=0,
+            measured_rate=1,
+        )
+        first_work = WorkUnit(
+            campaign=campaign,
+            first_group=0,
+            end_group=1,
+            candidate_count=10,
+            generator_version=1,
+            validated_at=now,
+            validation_state="validated",
+        )
+        second_work = WorkUnit(
+            campaign=campaign,
+            first_group=1,
+            end_group=2,
+            candidate_count=10,
+            generator_version=1,
+            validated_at=now,
+            validation_state="validated",
+        )
+
+        def accepted_result(work_unit: WorkUnit, executor: Executor) -> None:
+            assignment = Assignment(
+                work_unit=work_unit,
+                executor=executor,
+                state="completed",
+                purpose="primary",
+                backend_kind=executor.backend_kind,
+                worker_version=executor.worker_version,
+                backend_version=executor.backend_version,
+                configuration_fingerprint=executor.configuration_fingerprint,
+                configuration_generation=executor.configuration_generation,
+                leased_at=now,
+                lease_expires_at=now + dt.timedelta(minutes=15),
+                last_heartbeat_at=now,
+                completed_at=now,
+            )
+            database.session.add(
+                CompletionResult(
+                    assignment=assignment,
+                    outcome="not_found",
+                    candidates_tested=work_unit.candidate_count,
+                    elapsed_ms=1,
+                    accepted=True,
+                    validated_at=now,
+                    received_at=now,
+                )
+            )
+
+        accepted_result(first_work, suspect_executor)
+        accepted_result(second_work, suspect_executor)
+        accepted_result(second_work, independent_executor)
+        database.session.add_all(
+            [campaign, suspect_node, independent_node, first_work, second_work]
+        )
+        database.session.commit()
+
+    runner = postgres_app.test_cli_runner()
+    listing = runner.invoke(
+        args=[
+            "assignment-result-list",
+            "--campaign",
+            "backend-rework",
+            "--backend",
+            "hip",
+            "--fingerprint",
+            fingerprint,
+            "--accepted-only",
+        ]
+    )
+    assert listing.exit_code == 0, listing.output
+    assert listing.output.count("hip-bitslice-v1") == 2
+
+    unconfirmed = runner.invoke(
+        args=[
+            "backend-results-rework",
+            "--campaign",
+            "backend-rework",
+            "--backend",
+            "hip",
+            "--fingerprint",
+            fingerprint,
+        ]
+    )
+    assert unconfirmed.exit_code == 1
+    assert "repeat with --confirm" in unconfirmed.output
+
+    rework = runner.invoke(
+        args=[
+            "backend-results-rework",
+            "--campaign",
+            "backend-rework",
+            "--backend",
+            "hip",
+            "--fingerprint",
+            fingerprint,
+            "--confirm",
+        ]
+    )
+    assert rework.exit_code == 0, rework.output
+    assert "quarantined 2 result(s)" in rework.output
+    assert "1 work unit(s) require trusted rework" in rework.output
+    assert "1 retain independent accepted evidence" in rework.output
+
+    repeated = runner.invoke(
+        args=[
+            "backend-results-rework",
+            "--campaign",
+            "backend-rework",
+            "--backend",
+            "hip",
+            "--fingerprint",
+            fingerprint,
+            "--confirm",
+        ]
+    )
+    assert repeated.exit_code == 0, repeated.output
+    assert "no accepted results match" in repeated.output
+
+    with postgres_app.app_context():
+        campaign = database.session.scalar(
+            select(Campaign).where(Campaign.slug == "backend-rework")
+        )
+        assert campaign is not None
+        assert campaign.validated_candidates == 10
+        work_units = list(
+            database.session.scalars(
+                select(WorkUnit)
+                .where(WorkUnit.campaign_id == campaign.id)
+                .order_by(WorkUnit.first_group)
+            )
+        )
+        assert work_units[0].validation_state == "disputed"
+        assert work_units[0].validated_at is None
+        assert work_units[1].validation_state == "validated"
+        assert work_units[1].validated_at == now
+        assert (
+            database.session.scalar(
+                select(func.count(ValidationEvent.id)).where(
+                    ValidationEvent.event_type == "administrative_rework"
+                )
+            )
+            == 2
+        )
+        event = database.session.scalar(
+            select(AdministrativeEvent).where(
+                AdministrativeEvent.event_type == "backend_results_rework_requested"
+            )
+        )
+        assert event is not None
+        assert json.loads(event.detail)["quarantined_results"] == 2
+        assert (
+            database.session.scalar(
+                select(func.count(AdministrativeEvent.id)).where(
+                    AdministrativeEvent.event_type == "backend_results_rework_requested"
+                )
+            )
+            == 1
+        )

@@ -214,6 +214,9 @@ def _lease_assignment(
         purpose=purpose,
         backend_kind=executor.backend_kind,
         worker_version=executor.worker_version,
+        backend_version=executor.backend_version,
+        configuration_fingerprint=executor.configuration_fingerprint,
+        configuration_generation=executor.configuration_generation,
         lease_expires_at=now + dt.timedelta(seconds=lease_seconds),
         last_heartbeat_at=now,
     )

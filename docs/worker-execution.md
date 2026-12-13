@@ -245,14 +245,29 @@ Executor registration distinguishes:
 - backend or kernel build version;
 - a non-secret configuration fingerprint.
 
+The fingerprint identifies a result-compatibility class, not a physical
+device. It may cover the provider algorithm/build, runtime compatibility,
+non-unique GPU architecture or model, and launch geometry. It must not contain
+or hash a hardware UUID, PCI address, serial number, hostname or local stable
+ID. Hashing a unique identifier makes it opaque but still linkable. Physical
+device identifiers remain local to the worker; the server's random executor
+UUID is sufficient to associate work with one executor.
+
 Non-sensitive device capabilities and operator labels remain future additions
 to the private health view; they are not part of scheduling policy.
 
 A changed worker, backend or configuration identity advances the executor
 configuration generation, clears its benchmark and requires fresh positive and
-negative diagnostics. Diagnostic rows retain the backend version and fingerprint
-which produced them so an operator can inspect old failures after the executor
-changes. These fields are unauthenticated client claims and do not grant trust.
+negative diagnostics. Diagnostic rows and assignment leases retain the backend
+version, fingerprint and configuration generation which produced them, so an
+operator can inspect old failures and completed work after the executor changes.
+These fields are unauthenticated client claims and do not grant trust.
+
+If a provider defect is discovered, an administrator can filter completion
+history by the immutable assignment snapshot. Rework quarantines only matching
+results and does not penalize node reputation. A work unit which loses its last
+independent accepted result becomes disputed and is issued only to a trusted
+executor; a work unit with other accepted evidence keeps its validated coverage.
 
 Contributor reputation remains a property of the node and its claimed software
 profile. The node is responsible for results submitted by all of its executors;

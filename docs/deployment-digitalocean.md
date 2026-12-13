@@ -175,9 +175,26 @@ cd /srv/keysearcher
 ./deploy/admin.sh campaign-status CAMPAIGN_SLUG
 ./deploy/admin.sh executor-list
 ./deploy/admin.sh diagnostic-result-list --executor EXECUTOR_UUID
+./deploy/admin.sh assignment-result-list --campaign CAMPAIGN_SLUG \
+  --backend hip --fingerprint CONFIGURATION_FINGERPRINT --accepted-only
 ./deploy/admin.sh candidate-list --campaign CAMPAIGN_SLUG --all-reports
 ./deploy/admin.sh administrative-event-list
 ```
+
+When a provider defect may have affected accepted work, pause the campaign and
+first review the exact result set with `assignment-result-list`. Then request
+trusted rework using the same backend and fingerprint filters:
+
+```sh
+./deploy/admin.sh campaign-pause CAMPAIGN_SLUG
+./deploy/admin.sh backend-results-rework --campaign CAMPAIGN_SLUG \
+  --backend hip --fingerprint CONFIGURATION_FINGERPRINT --confirm
+```
+
+Add `--backend-version VERSION` to either command when only one provider build
+is affected. The rework operation is audited, leaves node reputation unchanged,
+and requires the campaign to remain paused while coverage is adjusted. Resume
+the campaign after reviewing the command summary.
 
 Use `./deploy/admin.sh --help` to list commands and
 `./deploy/admin.sh COMMAND --help` for command-specific arguments. CLI access is
