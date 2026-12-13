@@ -234,9 +234,9 @@ continues with CPU and configured FPGA executors.
 
 ## Control-plane implications
 
-Worker API v1 currently accepts `cpu`, `cuda` and `fpga` backend kinds. HIP and
-SYCL support requires a coordinated API and database migration before those
-providers can register.
+Worker API v1 accepts `cpu`, `cuda`, `fpga`, `hip` and `sycl` backend kinds.
+Acceptance reserves stable protocol and reputation identities for the optional
+providers; it does not imply that a provider library is installed or qualified.
 
 Executor registration distinguishes:
 
