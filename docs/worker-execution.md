@@ -131,9 +131,9 @@ The initial provider mapping is:
 | HIP | AMD | HIP provider and userspace runtime included where practical; host AMD kernel driver required |
 | SYCL/Level Zero | Intel | SYCL provider and userspace runtime included; host Intel Level Zero driver required |
 
-The CUDA implementation may remain linked into the core ELF during the first
-provider-ABI milestone. Moving it behind the same ABI later must not change
-executor identity or server protocol.
+The CUDA implementation is currently linked into the core ELF but is accessed
+through provider ABI v1 and the generic host adapter. Moving its provider table
+to a shared library must not change executor identity or server protocol.
 
 ## FPGA configuration and transports
 
@@ -255,15 +255,14 @@ does not grant trust or increase reputation.
 
 ## Implementation order
 
-1. Define and test the versioned C provider ABI, then adapt CUDA to prove it.
-2. Build the core ELF with reproducible static dependencies and an ELF
+1. Build the core ELF with reproducible static dependencies and an ELF
    dependency allow-list test.
-3. Add HIP discovery and kernel equivalence tests on AMD hardware.
-4. Add SYCL/Level Zero discovery and kernel equivalence tests on Intel Arc Pro
+2. Add HIP discovery and kernel equivalence tests on AMD hardware.
+3. Add SYCL/Level Zero discovery and kernel equivalence tests on Intel Arc Pro
    hardware.
-5. Build and smoke-test the multigpu AppImage with no loader environment
+4. Build and smoke-test the multigpu AppImage with no loader environment
    overrides.
-6. Integrate the FPGA backend after its runtime-target UART image is committed
+5. Integrate the FPGA backend after its runtime-target UART image is committed
    and qualified. Add multiple named FPGA instances before adding PCI Express.
 
 Each provider milestone requires independent equivalence tests against the
