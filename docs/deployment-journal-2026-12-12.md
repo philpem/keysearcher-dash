@@ -369,3 +369,45 @@ the test. The dashboard showed the disclosed test key, zero active workers, a
 peak of one, and one redacted contributor. `diagnostic-result-list` retained the
 trusted positive and negative passes plus the simulator's negative pass and
 positive failure. Public readiness remained healthy.
+
+## Seven-tile FPGA and baseline x86 qualification
+
+Client pull request `philpem/keysearcher#4` added runtime-selected AVX2 and
+baseline SSE2 CPU bitslicing, multithreaded recovery within one FPGA-reported
+fibre, and an aggregate CPU admission benchmark. The default 50,000-candidate-
+per-second floor controls only ordinary CPU execution; a rejected CPU remains
+available to verify FPGA matches. The release software bill of materials now
+derives its version from the CMake project version instead of a separate
+packaging literal. All Linux, Windows, sanitizer and pinned core-ELF checks
+passed before merge commit `8e5d3c7`.
+
+The physical board on `thinclient` was programmed with
+`cmd05_fibre_ctrl448_protocol_v2_00020002.bit`, whose SHA-256 is
+`3ba067413ce89d43de0c798ea30bc5ec6bf6ba916f15a20fb15823e7a6862dbe`.
+Capability discovery reported build `0x00020002`, seven tiles, 448 lanes,
+100 MHz and 200 MHz clocks, and feature mask `0x0000001f`. Direct full and
+partial-batch tests measured approximately 5.25 million candidates per second;
+the production worker benchmark measured 4.93 million candidates per second.
+
+The two-core AMD G-T56N host measured approximately 10,400 candidates per
+second in aggregate, so it is correctly omitted as an ordinary CPU executor at
+the default floor. SSE2 bitslicing and two-thread ordinal partitioning recovered
+the known key from a 456,533-candidate fibre in approximately 48 seconds. The
+previous scalar recovery path had not completed after 17 minutes and was
+stopped. The host CPU remains responsible for exact recovery and portable
+reference verification when the FPGA reports a matching fibre.
+
+The first production positive diagnostic for executor
+`596a1387-25f0-43ab-a70f-5ecff69ad596` returned `not_found` and was retained as
+failed immutable evidence. The same release binary subsequently passed the
+exact vector through a standalone C++ backend probe, followed by 25 successful
+repetitions. A fresh production executor
+`b2e477b7-b83e-4610-8a30-a8841e66e871` then passed both
+`known-negative-v2` and `known-positive-v2`; the positive result recovered key
+`00000000000000`. A system-call trace confirmed that the successful request
+contained target bytes `eef6b057f92c7692`, active mask `0x01` and the canonical
+group-zero descriptor. The earlier false negative was not reproducible and is
+not attributed to a confirmed software or protocol defect. Retaining both
+results demonstrates the intended diagnostic behaviour: a failed executor
+generation remains blocked, while a separately registered executor must pass
+its own diagnostics before it can proceed.

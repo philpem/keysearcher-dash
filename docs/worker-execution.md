@@ -55,6 +55,23 @@ executor-fpga-<name>.db
 Removing or reordering hardware must not cause another device to inherit its
 executor database.
 
+## CPU admission and accelerator verification
+
+The worker benchmarks the configured CPU thread pool before registering an
+automatically selected CPU executor. The default aggregate admission floor is
+50,000 candidates per second. `--cpu-min-rate N` changes the floor and zero
+disables it. Explicit CPU selection and CPU-specific options make a failure to
+meet the floor a startup error; an automatically selected CPU is omitted while
+other usable executors continue.
+
+The admission decision applies only to ordinary CPU work. FPGA search results
+identify a matching fibre rather than an exact key, so the host CPU must still
+enumerate that fibre and independently verify every SIMD match with the portable
+reference implementation. Linux x86-64 builds select AVX2 where available and
+otherwise use baseline SSE2. FPGA recovery divides one fibre across all host
+CPU threads, allowing a CPU that is too slow for useful primary work to retain
+its verification role.
+
 ## GPU discovery and selection
 
 The worker discovers built-in CUDA GPUs automatically unless the operator
@@ -271,6 +288,13 @@ Completed milestones are:
    from the information response. This retains compatibility with the four-tile
    development image and supports the seven-tile image without a separate
    client build.
+3. The seven-tile build `0x00020002` and core client have been qualified
+   together on physical hardware. Runtime-selected SSE2/AVX2 recovery reduced
+   exact-key recovery on the two-core FPGA host to under one minute for the
+   456,533-candidate qualification fibre. Aggregate CPU admission excludes that
+   host from ordinary CPU work while retaining CPU verification for FPGA
+   matches. Server-issued positive and negative diagnostics both passed through
+   the production API.
 
 The next implementation order is:
 
@@ -279,9 +303,8 @@ The next implementation order is:
    hardware.
 3. Build and smoke-test the multi-GPU AppImage with no loader environment
    overrides.
-4. Qualify the seven-tile protocol-v2 image and client together on physical
-   hardware once its placed-and-routed bitstream is available. PCI Express
-   transport remains later work.
+4. Add a PCI Express FPGA transport when suitable board and host interfaces are
+   available.
 
 Each provider milestone requires independent equivalence tests against the
 portable reference, server-issued positive and negative diagnostics, sustained
