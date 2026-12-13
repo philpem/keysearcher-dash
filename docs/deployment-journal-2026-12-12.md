@@ -291,11 +291,29 @@ dashboard showed no candidate bytes and redacted both contributing node IDs.
 
 The validation event log recorded both work units as `trusted_accepted`, but
 the campaign aggregate recorded only 456,533 of 913,066 validated candidates.
-The campaign was immediately paused; the candidate remains withheld and the
-campaign has not been administratively completed. A local PostgreSQL regression
+The campaign was immediately paused; at that point the candidate remained
+withheld and the campaign had not been administratively completed. A local
+PostgreSQL regression
 reproduced the defect: the completion request eagerly loaded the campaign before
 taking its row lock, then reused that stale SQLAlchemy identity-map object after
-waiting for the other transaction. The pending repair force-refreshes locked
-campaign and work-unit rows before changing coverage. An audited
-`campaign-reconcile-coverage` command will repair this campaign from its
-validated work-unit records after the fixed release is deployed.
+waiting for the other transaction. The repair force-refreshes locked campaign
+and work-unit rows before changing coverage. It also adds an audited
+`campaign-reconcile-coverage` command that derives the aggregate from validated
+work-unit records and refuses to operate while a campaign is active.
+
+Commit `4d5d949` passed GitHub Actions run `49053108288`, including migration
+drift checks and the concurrent PostgreSQL regression. The workflow published
+and automatically deployed immutable image digest
+`sha256:a60f0f00b7ca45958165f65d31878cc272c2704eef2815b84bd7c5970a8db609`.
+Production readiness remained healthy after migration `b72b53d215f4` was
+applied. The audited reconciliation then corrected validated coverage from
+456,533 to 913,066, matching both validated work units and allocated coverage.
+
+The verified candidate report was used to complete the campaign. The public
+dashboard continued to show `yes (withheld)` after completion, proving that
+campaign completion does not bypass the release decision. A separate
+`candidate-disclose` operation then released the known test key. Final checks
+showed campaign state `completed`, candidate `23242526272829`, zero active
+workers, a historical peak of two, two redacted contributors, exact coverage,
+and append-only events for reconciliation, completion and disclosure. Campaign
+A therefore passed the production deployment and release-gate rehearsal.
