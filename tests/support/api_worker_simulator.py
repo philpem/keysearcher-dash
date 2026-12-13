@@ -97,7 +97,12 @@ def simulate_false_negative(
     status, _body = _request(
         server,
         executor_path,
-        {"backend_kind": "cpu", "worker_version": "fault-simulator/1"},
+        {
+            "backend_kind": "cpu",
+            "worker_version": "fault-simulator/1",
+            "backend_version": "cpu-test-v1",
+            "configuration_fingerprint": "cpu-test-v1.threads-1",
+        },
         credential,
         method="PUT",
     )

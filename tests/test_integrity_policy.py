@@ -61,6 +61,8 @@ def _executor(*, trusted: bool = False, version: str = "test-v1") -> Executor:
         node=node,
         backend_kind="cpu",
         worker_version=version,
+        backend_version="cpu-test-v1",
+        configuration_fingerprint="cpu-test-v1.threads-1",
         measured_rate=1,
         trusted=trusted,
     )

@@ -182,6 +182,8 @@ def test_node_and_executor_inspection_omits_credentials_and_trust_is_retry_safe(
                 node=node,
                 backend_kind="cpu",
                 worker_version="admin-test/1\tforged-column",
+                backend_version="cpu-test-v1",
+                configuration_fingerprint="cpu-test-v1.threads-1",
                 measured_rate=1234,
                 registered_at=now,
                 last_seen_at=now,
@@ -192,6 +194,8 @@ def test_node_and_executor_inspection_omits_credentials_and_trust_is_retry_safe(
             DiagnosticResult(
                 executor_id=executor_id,
                 configuration_generation=0,
+                backend_version="cpu-test-v1",
+                configuration_fingerprint="cpu-test-v1.threads-1",
                 vector_id="known-negative-v1",
                 reported_outcome="not_found",
                 reported_candidate=None,

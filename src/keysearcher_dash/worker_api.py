@@ -314,13 +314,32 @@ def register_executor(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
     if isinstance(node, Response):
         return node
     try:
-        body = _json_object({"backend_kind", "worker_version"})
+        body = _json_object(
+            {"backend_kind", "worker_version"},
+            {"backend_version", "configuration_fingerprint"},
+        )
         backend_kind = body["backend_kind"]
         worker_version = body["worker_version"]
+        # API v1 originally registered only these two fields. Keep accepting
+        # old released workers so the server can be deployed before clients;
+        # their explicit legacy fingerprint forces one diagnostic cycle when
+        # they later upgrade and report the complete identity.
+        backend_version = body.get("backend_version", worker_version)
+        configuration_fingerprint = body.get("configuration_fingerprint", "legacy")
         if backend_kind not in {"cpu", "cuda", "fpga"}:
             raise ValueError("backend_kind must be cpu, cuda, or fpga")
         if not isinstance(worker_version, str) or not 1 <= len(worker_version) <= 64:
             raise ValueError("worker_version must contain 1 to 64 characters")
+        if not isinstance(backend_version, str) or not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9._:+,=-]{0,63}", backend_version
+        ):
+            raise ValueError("backend_version must be a safe 1 to 64 character token")
+        if not isinstance(configuration_fingerprint, str) or not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9._:+,=-]{0,127}", configuration_fingerprint
+        ):
+            raise ValueError(
+                "configuration_fingerprint must be a safe 1 to 128 character token"
+            )
     except ValueError as error:
         return _problem(422, "invalid_request", "Invalid request", str(error))
 
@@ -333,6 +352,8 @@ def register_executor(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
                 node_id=node.id,
                 backend_kind=backend_kind,
                 worker_version=worker_version,
+                backend_version=backend_version,
+                configuration_fingerprint=configuration_fingerprint,
             )
             database.session.add(executor)
             status = 201
@@ -342,9 +363,13 @@ def register_executor(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
             configuration_changed = (
                 executor.backend_kind != backend_kind
                 or executor.worker_version != worker_version
+                or executor.backend_version != backend_version
+                or executor.configuration_fingerprint != configuration_fingerprint
             )
             executor.backend_kind = backend_kind
             executor.worker_version = worker_version
+            executor.backend_version = backend_version
+            executor.configuration_fingerprint = configuration_fingerprint
             if configuration_changed:
                 executor.configuration_generation += 1
                 executor.measured_rate = None
@@ -353,6 +378,8 @@ def register_executor(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
             "executor_id": str(executor.id),
             "backend_kind": executor.backend_kind,
             "worker_version": executor.worker_version,
+            "backend_version": executor.backend_version,
+            "configuration_fingerprint": executor.configuration_fingerprint,
             "configuration_generation": executor.configuration_generation,
             "trusted": executor.trusted,
         }, status
@@ -573,6 +600,8 @@ def complete_diagnostic(
             DiagnosticResult(
                 executor=executor,
                 configuration_generation=generation,
+                backend_version=executor.backend_version,
+                configuration_fingerprint=executor.configuration_fingerprint,
                 vector_id=vector.vector_id,
                 reported_outcome=outcome,
                 reported_candidate=candidate,

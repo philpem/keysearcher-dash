@@ -162,14 +162,16 @@ Before an executor configuration receives campaign work, the server issues two
 small known-answer diagnostics in random order: one range containing a known
 candidate and one known-empty range. The client runs these through its selected
 CPU, CUDA or FPGA backend and must report both the expected outcome and exact
-candidate. A backend or claimed-version change clears the benchmark, advances a
-configuration generation and requires both diagnostics again. A failed result
-blocks that generation. Diagnostic evidence is stored separately from campaign
-coverage, reputation and contributor statistics.
+candidate. A worker, backend/kernel version or configuration-fingerprint change
+clears the benchmark, advances a configuration generation and requires both
+diagnostics again. A failed result blocks that generation. Diagnostic evidence,
+including its backend version and configuration fingerprint, is stored
+separately from campaign coverage, reputation and contributor statistics.
 
-The worker version is an unauthenticated client claim. It is useful for grouping
-fault reports and triggering diagnostics after an operator upgrades a worker,
-but it cannot prove which binary is running and must never grant trust. Likewise,
+The worker version, backend version and configuration fingerprint are
+unauthenticated client claims. They are useful for grouping fault reports and
+triggering diagnostics after an operator changes a worker, but they cannot prove
+which binary or hardware is running and must never grant trust. Likewise,
 known-answer diagnostics detect common software and hardware faults; a malicious
 client can recognize or fabricate them, so real-work audits remain the integrity
 control for contributor negatives.

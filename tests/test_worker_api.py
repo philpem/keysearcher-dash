@@ -115,10 +115,12 @@ def _registered_executor(
     executor_id = str(uuid.uuid4())
     executor = client.put(
         f"/api/worker/v1/nodes/{node_id}/executors/{executor_id}",
-        json={"backend_kind": "cpu", "worker_version": "integration-test"},
+        json=_executor_registration(),
         headers=_idempotency(auth),
     )
     assert executor.status_code == 201
+    assert executor.json["backend_version"] == "cpu-test-v1"
+    assert executor.json["configuration_fingerprint"] == "cpu-test-v1.threads-1"
     benchmark = client.post(
         f"/api/worker/v1/nodes/{node_id}/executors/{executor_id}/benchmark",
         json={"candidates_per_second": 1},
@@ -129,6 +131,22 @@ def _registered_executor(
     if complete_diagnostics:
         _complete_executor_diagnostics(client, identity)
     return identity
+
+
+def _executor_registration(
+    *,
+    worker_version: str = "integration-test",
+    backend_version: str = "cpu-test-v1",
+    configuration_fingerprint: str = "cpu-test-v1.threads-1",
+) -> dict[str, str]:
+    """Return the complete executor identity claimed by integration workers."""
+
+    return {
+        "backend_kind": "cpu",
+        "worker_version": worker_version,
+        "backend_version": backend_version,
+        "configuration_fingerprint": configuration_fingerprint,
+    }
 
 
 def _request_one_work(app, identity: tuple[str, str, dict[str, str]]):
@@ -160,6 +178,28 @@ def _complete_one_not_found(app, identity, assignment):
 
     with app.test_client() as client:
         return _complete_not_found(client, identity, assignment)
+
+
+def test_legacy_registration_is_retained_for_rolling_upgrade(postgres_app) -> None:
+    """A server deploy must not strand workers using the original v1 fields."""
+
+    with postgres_app.test_client() as client:
+        node_id, credential, auth = _identity()
+        registration = client.post(
+            "/api/worker/v1/nodes",
+            json={"node_id": node_id, "credential": credential},
+            headers=_idempotency({}),
+        )
+        assert registration.status_code == 201
+        executor = client.put(
+            f"/api/worker/v1/nodes/{node_id}/executors/{uuid.uuid4()}",
+            json={"backend_kind": "cpu", "worker_version": "legacy-worker"},
+            headers=_idempotency(auth),
+        )
+
+    assert executor.status_code == 201
+    assert executor.json["backend_version"] == "legacy-worker"
+    assert executor.json["configuration_fingerprint"] == "legacy"
 
 
 def test_benchmark_rejects_rate_larger_than_keyspace(postgres_app) -> None:
@@ -232,7 +272,9 @@ def test_failed_diagnostic_blocks_work_until_configuration_changes(
 
         changed = client.put(
             f"/api/worker/v1/nodes/{node_id}/executors/{executor_id}",
-            json={"backend_kind": "cpu", "worker_version": "integration-test-v2"},
+            json=_executor_registration(
+                configuration_fingerprint="cpu-test-v1.threads-2"
+            ),
             headers=_idempotency(auth),
         )
         assert changed.status_code == 200
@@ -304,7 +346,7 @@ def test_trusted_cpu_vertical_slice_and_candidate_privacy(postgres_app) -> None:
     executor_id = str(uuid.uuid4())
     executor = client.put(
         f"/api/worker/v1/nodes/{node_id}/executors/{executor_id}",
-        json={"backend_kind": "cpu", "worker_version": "integration-test"},
+        json=_executor_registration(),
         headers=_idempotency(auth),
     )
     assert executor.status_code == 201
@@ -451,13 +493,13 @@ def test_credential_and_idempotency_fail_closed(postgres_app) -> None:
     executor_id = uuid.uuid4()
     unauthenticated = client.put(
         f"/api/worker/v1/nodes/{node_id}/executors/{executor_id}",
-        json={"backend_kind": "cpu", "worker_version": "test"},
+        json=_executor_registration(worker_version="test"),
         headers=_idempotency({}),
     )
     assert unauthenticated.status_code == 401
     wrong_secret = client.put(
         f"/api/worker/v1/nodes/{node_id}/executors/{executor_id}",
-        json={"backend_kind": "cpu", "worker_version": "test"},
+        json=_executor_registration(worker_version="test"),
         headers=_idempotency({"Authorization": f"Bearer {'B' * 43}"}),
     )
     assert wrong_secret.status_code == 401
@@ -465,7 +507,7 @@ def test_credential_and_idempotency_fail_closed(postgres_app) -> None:
 
     authenticated = client.put(
         f"/api/worker/v1/nodes/{node_id}/executors/{executor_id}",
-        json={"backend_kind": "cpu", "worker_version": "test"},
+        json=_executor_registration(worker_version="test"),
         headers=_idempotency(auth),
     )
     assert authenticated.status_code == 201
@@ -761,7 +803,7 @@ def test_qualification_and_trusted_audit_are_indistinguishable_on_wire(
 
         changed_build = client.put(
             f"/api/worker/v1/nodes/{contributor[0]}/executors/{contributor[1]}",
-            json={"backend_kind": "cpu", "worker_version": "integration-test-v2"},
+            json=_executor_registration(worker_version="integration-test-v2"),
             headers=_idempotency(contributor[2]),
         )
         assert changed_build.status_code == 200

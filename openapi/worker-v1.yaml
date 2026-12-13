@@ -394,7 +394,11 @@ components:
     ExecutorRegistration:
       type: object
       additionalProperties: false
-      required: [backend_kind, worker_version]
+      required:
+        - backend_kind
+        - worker_version
+        - backend_version
+        - configuration_fingerprint
       properties:
         backend_kind:
           type: string
@@ -406,6 +410,26 @@ components:
           description: >-
             Unauthenticated client claim used for diagnostics and fault
             isolation; it is not proof of the running binary.
+        backend_version:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._:+,=-]{0,63}$'
+          description: >-
+            Unauthenticated identifier for the backend algorithm or kernel
+            interface, independent of the enclosing worker release. Required
+            from current clients; omitted legacy-v1 registrations remain
+            accepted during the rolling upgrade.
+        configuration_fingerprint:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._:+,=-]{0,127}$'
+          description: >-
+            Non-secret, unauthenticated identity for settings which can affect
+            backend correctness. A changed value requires fresh diagnostics.
+            Required from current clients; omitted legacy-v1 registrations are
+            recorded with an explicit legacy marker.
     Executor:
       type: object
       additionalProperties: false
@@ -413,6 +437,8 @@ components:
         - executor_id
         - backend_kind
         - worker_version
+        - backend_version
+        - configuration_fingerprint
         - configuration_generation
         - trusted
       properties:
@@ -426,6 +452,14 @@ components:
           type: string
           minLength: 1
           maxLength: 64
+        backend_version:
+          type: string
+          minLength: 1
+          maxLength: 64
+        configuration_fingerprint:
+          type: string
+          minLength: 1
+          maxLength: 128
         configuration_generation:
           type: integer
           minimum: 0

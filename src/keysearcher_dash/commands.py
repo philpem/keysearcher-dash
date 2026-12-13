@@ -590,13 +590,16 @@ def init_commands(app: Flask) -> None:
             query = query.where(Executor.node_id == node_id)
         executors = database.session.scalars(query).all()
         click.echo(
-            "executor_id\tnode_id\tbackend\tworker_version\tmeasured_rate\t"
-            "generation\ttrusted\tlast_seen_at"
+            "executor_id\tnode_id\tbackend\tworker_version\tbackend_version\t"
+            "configuration_fingerprint\tmeasured_rate\tgeneration\ttrusted\t"
+            "last_seen_at"
         )
         for executor in executors:
             click.echo(
                 f"{executor.id}\t{executor.node_id}\t{executor.backend_kind}\t"
                 f"{_terminal_field(executor.worker_version)}\t"
+                f"{_terminal_field(executor.backend_version)}\t"
+                f"{_terminal_field(executor.configuration_fingerprint)}\t"
                 f"{executor.measured_rate or '-'}\t"
                 f"{executor.configuration_generation}\t"
                 f"{str(executor.trusted).lower()}\t{executor.last_seen_at.isoformat()}"
@@ -614,8 +617,8 @@ def init_commands(app: Flask) -> None:
             query = query.where(DiagnosticResult.executor_id == executor_id)
         results = database.session.scalars(query).all()
         click.echo(
-            "completed_at\texecutor_id\tgeneration\tdiagnostic_id\toutcome\t"
-            "candidate\tpassed"
+            "completed_at\texecutor_id\tgeneration\tbackend_version\t"
+            "configuration_fingerprint\tdiagnostic_id\toutcome\tcandidate\tpassed"
         )
         for result in results:
             candidate = (
@@ -625,7 +628,10 @@ def init_commands(app: Flask) -> None:
             )
             click.echo(
                 f"{result.completed_at.isoformat()}\t{result.executor_id}\t"
-                f"{result.configuration_generation}\t{result.vector_id}\t"
+                f"{result.configuration_generation}\t"
+                f"{_terminal_field(result.backend_version)}\t"
+                f"{_terminal_field(result.configuration_fingerprint)}\t"
+                f"{result.vector_id}\t"
                 f"{result.reported_outcome}\t{candidate}\t"
                 f"{str(result.passed).lower()}"
             )

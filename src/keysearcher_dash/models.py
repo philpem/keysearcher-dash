@@ -181,6 +181,8 @@ class Executor(Base):
     )
     backend_kind: Mapped[str] = mapped_column(String(16))
     worker_version: Mapped[str] = mapped_column(String(64))
+    backend_version: Mapped[str] = mapped_column(String(64))
+    configuration_fingerprint: Mapped[str] = mapped_column(String(128))
     measured_rate: Mapped[int | None] = mapped_column(BigInteger)
     configuration_generation: Mapped[int] = mapped_column(Integer, default=0)
     trusted: Mapped[bool] = mapped_column(default=False)
@@ -229,6 +231,8 @@ class DiagnosticResult(Base):
         ForeignKey("executor.id", ondelete="CASCADE"), index=True
     )
     configuration_generation: Mapped[int] = mapped_column(Integer)
+    backend_version: Mapped[str] = mapped_column(String(64))
+    configuration_fingerprint: Mapped[str] = mapped_column(String(128))
     vector_id: Mapped[str] = mapped_column(String(32))
     reported_outcome: Mapped[str] = mapped_column(String(24))
     reported_candidate: Mapped[bytes | None] = mapped_column(LargeBinary(7))

@@ -213,17 +213,22 @@ Worker API v1 currently accepts `cpu`, `cuda` and `fpga` backend kinds. HIP and
 SYCL support requires a coordinated API and database migration before those
 providers can register.
 
-Executor registration must eventually distinguish:
+Executor registration distinguishes:
 
 - worker release version;
 - backend kind;
 - backend or kernel build version;
 - a non-secret configuration fingerprint; and
-- non-sensitive device capabilities.
+- a non-secret configuration fingerprint.
 
-A changed fingerprint advances the executor configuration generation, clears
-its benchmark and requires fresh positive and negative diagnostics. These fields
-are unauthenticated client claims and do not grant trust.
+Non-sensitive device capabilities and operator labels remain future additions
+to the private health view; they are not part of scheduling policy.
+
+A changed worker, backend or configuration identity advances the executor
+configuration generation, clears its benchmark and requires fresh positive and
+negative diagnostics. Diagnostic rows retain the backend version and fingerprint
+which produced them so an operator can inspect old failures after the executor
+changes. These fields are unauthenticated client claims and do not grant trust.
 
 Contributor reputation remains a property of the node and its claimed software
 profile. The node is responsible for results submitted by all of its executors;
@@ -255,15 +260,12 @@ does not grant trust or increase reputation.
 3. Define and test the versioned C provider ABI, then adapt CUDA to prove it.
 4. Build the core ELF with reproducible static dependencies and an ELF
    dependency allow-list test.
-5. Extend worker API registration with backend build and configuration
-   fingerprints, and add private per-executor health evidence while retaining
-   node-scoped reputation.
-6. Add HIP discovery and kernel equivalence tests on AMD hardware.
-7. Add SYCL/Level Zero discovery and kernel equivalence tests on Intel Arc Pro
+5. Add HIP discovery and kernel equivalence tests on AMD hardware.
+6. Add SYCL/Level Zero discovery and kernel equivalence tests on Intel Arc Pro
    hardware.
-8. Build and smoke-test the multigpu AppImage with no loader environment
+7. Build and smoke-test the multigpu AppImage with no loader environment
    overrides.
-9. Integrate the FPGA backend after its runtime-target UART image is committed
+8. Integrate the FPGA backend after its runtime-target UART image is committed
    and qualified. Add multiple named FPGA instances before adding PCI Express.
 
 Each provider milestone requires independent equivalence tests against the
