@@ -296,6 +296,16 @@ class Assignment(Base):
             BACKEND_KIND_CHECK_SQL,
             name="assignment_backend_valid",
         ),
+        CheckConstraint(
+            "configuration_generation >= 0",
+            name="assignment_configuration_generation_nonnegative",
+        ),
+        Index(
+            "ix_assignment_backend_configuration",
+            "backend_kind",
+            "backend_version",
+            "configuration_fingerprint",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -309,6 +319,9 @@ class Assignment(Base):
     purpose: Mapped[str] = mapped_column(String(16), default="primary")
     backend_kind: Mapped[str] = mapped_column(String(16))
     worker_version: Mapped[str] = mapped_column(String(64))
+    backend_version: Mapped[str] = mapped_column(String(64))
+    configuration_fingerprint: Mapped[str] = mapped_column(String(128))
+    configuration_generation: Mapped[int] = mapped_column(Integer)
     leased_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: dt.datetime.now(dt.UTC)
     )
@@ -405,7 +418,8 @@ class ValidationEvent(Base):
             "'qualification_match', 'qualification_mismatch', 'audit_match', "
             "'audit_mismatch', 'trusted_accepted', 'trusted_confirmation', "
             "'result_quarantined', 'trusted_resolution', 'trusted_conflict', "
-            "'disputed_evidence', 'reputation_confirmed', 'reputation_reset')",
+            "'disputed_evidence', 'reputation_confirmed', 'reputation_reset', "
+            "'administrative_rework')",
             name="validation_event_type_valid",
         ),
     )
@@ -462,7 +476,7 @@ class AdministrativeEvent(Base):
             "'campaign_paused', 'campaign_resumed', 'campaign_cancelled', "
             "'campaign_completed', 'campaign_coverage_reconciled', "
             "'candidate_disclosed', 'executor_trusted', 'executor_untrusted', "
-            "'node_revoked')",
+            "'node_revoked', 'backend_results_rework_requested')",
             name="administrative_event_type_valid",
         ),
     )

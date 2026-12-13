@@ -889,7 +889,11 @@ def test_qualification_and_trusted_audit_are_indistinguishable_on_wire(
 
         changed_build = client.put(
             f"/api/worker/v1/nodes/{contributor[0]}/executors/{contributor[1]}",
-            json=_executor_registration(worker_version="integration-test-v2"),
+            json=_executor_registration(
+                worker_version="integration-test-v2",
+                backend_version="cpu-test-v2",
+                configuration_fingerprint="cpu-test-v2.threads-1",
+            ),
             headers=_idempotency(contributor[2]),
         )
         assert changed_build.status_code == 200
@@ -904,8 +908,27 @@ def test_qualification_and_trusted_audit_are_indistinguishable_on_wire(
         new_build_work = _request_one_work(postgres_app, contributor)
         assert new_build_work.status_code == 201
         assert new_build_work.json["assignment"]["work_unit_id"] in canonical_work_ids
+        new_build_assignment_id = new_build_work.json["assignment"]["assignment_id"]
 
     with postgres_app.app_context():
+        previous_assignment = database.session.get(
+            Assignment, uuid.UUID(primary_assignment["assignment_id"])
+        )
+        new_build_assignment = database.session.get(
+            Assignment, uuid.UUID(new_build_assignment_id)
+        )
+        assert previous_assignment is not None
+        assert previous_assignment.backend_version == "cpu-test-v1"
+        assert previous_assignment.configuration_fingerprint == (
+            "cpu-test-v1.threads-1"
+        )
+        assert previous_assignment.configuration_generation == 0
+        assert new_build_assignment is not None
+        assert new_build_assignment.backend_version == "cpu-test-v2"
+        assert new_build_assignment.configuration_fingerprint == (
+            "cpu-test-v2.threads-1"
+        )
+        assert new_build_assignment.configuration_generation == 1
         profiles = list(
             database.session.scalars(
                 select(ReputationProfile).where(
