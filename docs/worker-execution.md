@@ -266,10 +266,11 @@ Completed milestones are:
 1. The core CPU, FPGA and NVIDIA ELF has reproducible static dependencies and
    an ELF dependency allow-list test.
 2. The protocol-v2 UART FPGA backend supports multiple explicitly named boards,
-   independent executor state and capability validation. The retained
-   development bitstream reports four tiles and 256 lanes. The client therefore
-   rejects different geometry until the FPGA protocol can describe and frame a
-   variable tile count.
+   independent executor state and capability validation. The client accepts
+   one to eight reported tiles with 64 lanes per tile and sizes each request
+   from the information response. This retains compatibility with the four-tile
+   development image and supports the seven-tile image without a separate
+   client build.
 
 The next implementation order is:
 
@@ -278,9 +279,9 @@ The next implementation order is:
    hardware.
 3. Build and smoke-test the multi-GPU AppImage with no loader environment
    overrides.
-4. Qualify the UART backend with the retained protocol-v2 image on physical
-   hardware, then adopt the variable-tile protocol revision when it is ready.
-   PCI Express transport remains later work.
+4. Qualify the seven-tile protocol-v2 image and client together on physical
+   hardware once its placed-and-routed bitstream is available. PCI Express
+   transport remains later work.
 
 Each provider milestone requires independent equivalence tests against the
 portable reference, server-issued positive and negative diagnostics, sustained
