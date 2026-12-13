@@ -267,3 +267,12 @@ After the manual deployment, backup and restore gates passed, the GitHub
 repository variable `ENABLE_PRODUCTION_DEPLOYMENT` was set to `true`. The push
 containing this journal update is the first end-to-end validation of the
 GitHub-hosted production deployment job.
+
+GitHub Actions run `49048160354` completed successfully. Its test and publish
+jobs passed, and the production job authenticated with the dedicated deployment
+key, uploaded only the checked-in deployment archive, and completed in 51
+seconds. Production recorded immutable digest
+`sha256:e6de6f642de62945017c76f38778cf9ce42eab72a8512d8ed07bfe42eb293ed9`.
+An independent post-deployment check returned readiness `200`, TLS/Host
+mismatch rejection `421`, and an active backup timer. Automatic deployment from
+`master` is therefore enabled and proven.
