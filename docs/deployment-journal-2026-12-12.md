@@ -1,0 +1,139 @@
+# Initial DigitalOcean deployment journal
+
+This journal records the first deployment of `keysearcher-dash`. It complements
+the reusable [DigitalOcean deployment runbook](deployment-digitalocean.md) and
+records observations that may reveal missing or unclear instructions. It never
+records passwords, private keys, access tokens or application secrets.
+
+## Target
+
+| Item | Value |
+|---|---|
+| Date started | 12 December 2026 |
+| Purpose | Early production deployment and deployment rehearsal |
+| Hostname | `keysearcher.philpem.me.uk` |
+| Droplet IPv4 address | `178.128.160.129` |
+| Droplet plan | 1 shared vCPU, 1 GiB RAM |
+| Region | London (`lon1`), as reported by the initial host name |
+| SSH exposure | Public TCP 22 with key-only authentication |
+
+Automatic GitHub deployment remained disabled during bootstrap. The repository
+had no GitHub deployment environment, deployment variables or host secrets; its
+only Actions secret was the read-only client-submodule deployment key.
+
+## Preflight checks
+
+The following checks were completed before the first SSH login:
+
+1. `keysearcher.philpem.me.uk` resolved to `178.128.160.129`.
+2. The Droplet offered the Ed25519 SSH host-key fingerprint
+   `SHA256:Y8L/JesCvzmv35TzAvnJAx45AEKaeT+31IRshNArEhs`.
+3. The same fingerprint was read independently from
+   `/etc/ssh/ssh_host_ed25519_key.pub` through the DigitalOcean console and
+   confirmed by the operator.
+4. Initial root access used the operator's existing DigitalOcean key. A separate
+   Ed25519 identity will be created for GitHub deployment and installed by the
+   checked-in bootstrap script.
+
+The first connection uses a temporary `known_hosts` file containing only the
+confirmed Ed25519 key. Host-key checking must not be disabled during bootstrap.
+
+## Deployment record
+
+### Initial host inspection
+
+The first strictly verified SSH connection found:
+
+- Ubuntu 24.04.5 LTS on x86-64;
+- 1 vCPU, 961 MiB usable RAM and no swap;
+- a 24 GiB root filesystem with 22 GiB available;
+- only SSH listening publicly;
+- password and keyboard-interactive SSH already disabled;
+- root public-key SSH still enabled; and
+- UFW installed but inactive.
+
+### Host bootstrap
+
+The checked-in `deploy/bootstrap-ubuntu.sh` was copied to `/tmp` and run as
+`root`, with the dedicated deployment public key supplied in
+`DEPLOY_PUBLIC_KEY`. The script:
+
+- installed Docker Engine 29.10.2 and Docker Compose 5.8.1 from Docker's signed
+  Ubuntu repository;
+- created `keysearcher-deploy` with membership of the `docker` and `sudo`
+  groups;
+- granted that account passwordless `sudo` access;
+- created `/srv/keysearcher` and its owner-only backup directory;
+- installed the dedicated GitHub deployment public key; and
+- disabled root, password and keyboard-interactive SSH logins.
+
+The new deployment identity successfully connected, accessed Docker, wrote to
+`/srv/keysearcher` and used non-interactive `sudo`. A separate connection using
+the original root identity was rejected with `Permission denied (publickey)`.
+
+Effective SSH configuration must be inspected as the deployment user with
+`sudo sshd -T`; cloud-init installs a root-readable configuration fragment, so
+an unprivileged `sshd -T` prints a permission error rather than the complete
+effective policy.
+
+The operator's existing DigitalOcean public key is installed separately for
+interactive administration. The dedicated Ed25519 key remains reserved for
+GitHub Actions and has fingerprint
+`SHA256:YzgHhKDnamVfv/Qx8I3LygC4xjeB5p9dbD/HOD3yhPo`.
+
+The first `ssh-copy-id` attempt omitted `-f` and incorrectly reported that the
+operator key was already installed because the connection itself authenticated
+with the separate deployment key. Inspecting `authorized_keys` showed only the
+deployment key. Repeating the command with `-f` installed the explicitly named
+operator key; direct operator login and both public-key fingerprints were then
+verified.
+
+### GitHub environment
+
+A GitHub environment named `production` was created with four environment
+secrets: `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_PRIVATE_KEY` and
+`DEPLOY_KNOWN_HOSTS`. Secret values were supplied directly to GitHub and were not
+printed or added to this journal. The repository variable
+`ENABLE_PRODUCTION_DEPLOYMENT` remained absent, so the workflow could not deploy
+while the host was being prepared.
+
+### Host firewall
+
+UFW was configured with a default-deny inbound and default-allow outbound
+policy. The initial rules restricted SSH to the administrator's observed IPv4
+and IPv6 addresses. This would have prevented administration from other sites
+and blocked GitHub-hosted Actions runners, which have no single stable source
+address. The source-specific rules were therefore replaced with public TCP 22
+access. TCP ports 80 and 443 and UDP port 443 are also public.
+
+SSH remains restricted to the `keysearcher-deploy` account and its installed
+public keys; root, password and keyboard-interactive authentication are
+disabled. UFW logging is enabled at its low setting and the firewall starts
+automatically. A new SSH connection using the operator key succeeded after each
+firewall change.
+
+The DigitalOcean Cloud Firewall is a separate control-plane setting. Its
+presence and rules must be confirmed in the DigitalOcean control panel because
+this deployment session has no DigitalOcean API credential.
+
+The package-index refresh during bootstrap revealed 109 upgrades that the
+original bootstrap did not install. The checked-in script was corrected to run
+the initial non-interactive `dist-upgrade` and to install UFW explicitly. The
+ordinary upgrade applied 104 packages but held back the kernel meta-packages;
+`dist-upgrade` then installed kernel `6.8.0-155` and its dependencies. Two
+reboots activated the updated system stack and kernel. The final package check
+reported only a phased `tmux` update, with no required reboot.
+
+During the upgrade, cloud-init reported that the original image had been
+affected by CVE-2026-122155 and redacted an `admin_pass` field that had been
+world-readable in instance metadata. No application or untrusted account had
+run on this new host. After reboot, the root account was locked, sensitive
+instance data was owned by root with mode `0600`, and the ordinary redacted
+instance-data file remained mode `0644`.
+
+### Small-disk logging policy
+
+The production Compose file was updated before first deployment to limit every
+container's Docker `json-file` logs to five 10 MiB files. This prevents
+application, proxy, database or maintenance-container logs from growing without
+bound on the 24 GiB root filesystem.

@@ -24,7 +24,8 @@ esac
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install --yes ca-certificates curl sudo unattended-upgrades
+apt-get dist-upgrade --yes
+apt-get install --yes ca-certificates curl sudo ufw unattended-upgrades
 install -m 0755 -d /etc/apt/keyrings
 curl --fail --silent --show-error --location \
     https://download.docker.com/linux/ubuntu/gpg \

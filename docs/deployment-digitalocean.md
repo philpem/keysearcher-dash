@@ -17,7 +17,7 @@ Record these values in the team's secret record before starting:
 |---|---|
 | `KEYSEARCHER_DOMAIN` | Public DNS name, for example `search.example.org` |
 | `DROPLET_IPV4` | Static public address assigned by DigitalOcean |
-| `ADMIN_CIDR` | Source address allowed to reach SSH, normally `/32` |
+| `OPERATOR_PUBLIC_KEY_FILE` | Existing human administrator SSH public-key file |
 | `DEPLOY_PUBLIC_KEY` | Dedicated Ed25519 public key used by GitHub Actions |
 | `DEPLOY_PRIVATE_KEY` | Matching private key, stored only in GitHub |
 | `CADDY_EMAIL` | Certificate-expiry contact address |
@@ -34,12 +34,16 @@ keysearcher-deploy`. Do not reuse a personal SSH key.
 
 In the DigitalOcean control panel:
 
-1. Create an Ubuntu 24.04 LTS Basic Droplet with at least 2 GiB RAM and 50 GiB
-   disk. Select the required region, enable monitoring, IPv6 and Droplet backups,
-   and add the tag `keysearcher-production`.
-2. Create a Cloud Firewall for that tag. Allow TCP 22 only from `ADMIN_CIDR`;
-   allow TCP 80 and TCP/UDP 443 from all IPv4 and IPv6 sources. Leave outbound
-   traffic allowed.
+1. Create an Ubuntu 24.04 LTS Basic Droplet with 1 GiB RAM and 25 GiB disk for
+   the expected low-volume service. Select the required region, enable
+   monitoring, IPv6 and Droplet backups, and add the tag
+   `keysearcher-production`. Treat 1 GiB as provisional until the campaign,
+   backup and isolated-restore rehearsal has passed; resize to 2 GiB if the host
+   swaps heavily or approaches an out-of-memory condition.
+2. Create a Cloud Firewall for that tag. Allow TCP 22, TCP 80 and TCP/UDP 443
+   from all IPv4 and IPv6 sources. Leave outbound traffic allowed. GitHub-hosted
+   Actions runners need public TCP 22 access and do not have one stable source
+   address; the host restricts SSH to named users and installed public keys.
 3. Create an `A` record from `KEYSEARCHER_DOMAIN` to `DROPLET_IPV4` and, if IPv6
    is in use, the corresponding `AAAA` record. Confirm both resolve before the
    first deployment.
@@ -77,6 +81,45 @@ test -w /srv/keysearcher
 
 If the new login fails, retain the existing root session and inspect
 `journalctl -u ssh`; do not weaken SSH authentication to make it work.
+
+Install a separate human operator key in addition to the GitHub deployment key.
+The following command authenticates with the deployment key created above and
+forces installation of the explicitly named operator public key:
+
+```sh
+ssh-copy-id -f -i OPERATOR_PUBLIC_KEY_FILE \
+  -o IdentityFile=keysearcher-deploy \
+  keysearcher-deploy@DROPLET_IPV4
+```
+
+Verify that the operator's private key can open a new session before removing
+any temporary copy of the deployment private key. List only public-key
+fingerprints when diagnosing access:
+
+```sh
+ssh-keygen -lf ~/.ssh/authorized_keys
+sudo sshd -T | grep -E \
+  '^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin|allowusers)'
+```
+
+Configure the host firewall after the new SSH session works. GitHub-hosted
+Actions runners need public TCP 22 access. The SSH daemon still permits only the
+`keysearcher-deploy` account with an installed public key; password,
+keyboard-interactive and root authentication remain disabled:
+
+```sh
+sudo ufw default deny incoming
+sudo ufw default allow outgoing
+sudo ufw allow 22/tcp comment 'key-only SSH admin and GitHub Actions'
+sudo ufw allow 80/tcp comment 'HTTP certificate redirect'
+sudo ufw allow 443/tcp comment HTTPS
+sudo ufw allow 443/udp comment HTTP/3
+sudo ufw --force enable
+sudo ufw status verbose
+```
+
+Open another SSH session after enabling UFW. The DigitalOcean Cloud Firewall and
+UFW are independent controls and must permit the same inbound services.
 
 ## 3. Configure secrets and image access
 
@@ -122,8 +165,9 @@ cd /srv/keysearcher
 
 Use `./deploy/admin.sh --help` to list commands and
 `./deploy/admin.sh COMMAND --help` for command-specific arguments. CLI access is
-equivalent to application administration: retain the SSH restriction to
-`ADMIN_CIDR`, and do not expose Docker or a shell through the public proxy.
+equivalent to application administration. Keep SSH key-only, regularly review
+`~/.ssh/authorized_keys`, and do not expose Docker or a shell through the public
+proxy.
 
 ## 4. Configure GitHub production deployment
 
@@ -162,13 +206,21 @@ KEYSEARCHER_IMAGE=$(cat current-image) docker compose \
 curl --fail --silent --show-error https://KEYSEARCHER_DOMAIN/health/ready
 curl --silent --show-error --head https://KEYSEARCHER_DOMAIN/
 ss -lnt
+docker stats --no-stream
+free -h
+df -h /
+journalctl -k | grep -i -E 'oom|out of memory' || true
 ```
 
 Expect all three containers to be running, readiness to return
 `{"status":"ok"}`, HTTPS to include the application's security headers, and no
-public listener on port 5432. Caddy obtains and renews the certificate
+public listener on port 5432. Each container uses Docker's `json-file` logging
+driver with five 10 MiB files, preventing unbounded logs from filling a small
+Droplet disk. Caddy obtains and renews the certificate
 automatically when DNS is correct and ports 80/443 are reachable; see the
 [Caddy automatic HTTPS documentation](https://caddyserver.com/docs/automatic-https).
+Record memory and disk use after the campaign and restore test. Resize the
+Droplet before recovery work if normal operation leaves inadequate headroom.
 
 Immediately after the first deployment, initialize the empty encrypted backup
 repository and create the first snapshot:
