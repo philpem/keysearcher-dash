@@ -311,9 +311,12 @@ gzip -t /srv/keysearcher/backups/keysearcher-*.sql.gz
 ```
 
 The backup command verifies the dump, uploads it with Restic, and retains 14
-daily, 8 weekly and 12 monthly snapshots. The checked-in systemd timer runs it
-daily; alert on a missing snapshot or non-zero unit exit. Quarterly and immediately before the
-recovery campaign, run the isolated restore test and review its campaign, node,
+daily, 8 weekly and 12 monthly snapshots. Snapshots are grouped by their stable
+tag because each disposable maintenance container has a different hostname and
+each dump has a timestamped path. The checked-in systemd timer runs it daily;
+alert on a missing snapshot or non-zero unit exit. Quarterly, and immediately
+before the recovery campaign, run the isolated restore test and review its
+campaign, node,
 work-unit, candidate and validation-event counts. Droplet snapshots are useful
 whole-host recovery, but do not replace this logical, off-host, restore-tested
 backup.

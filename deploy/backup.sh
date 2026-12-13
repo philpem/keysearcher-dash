@@ -64,10 +64,15 @@ sha256sum "$destination" >"$destination.sha256"
 backup_name=$(basename "$destination")
 docker compose --profile maintenance --env-file "$environment_file" \
     -f "$compose_file" run --rm backup \
-    backup --tag keysearcher-database "/backups/$backup_name"
+    backup --group-by tags --tag keysearcher-database \
+    "/backups/$backup_name"
+# Maintenance containers have a new hostname on every run. Group by the stable
+# tag alone: both the hostname and timestamped dump path change on every run.
+# This prevents one otherwise-identical group per disposable container.
 docker compose --profile maintenance --env-file "$environment_file" \
     -f "$compose_file" run --rm backup \
-    forget --tag keysearcher-database --keep-daily 14 --keep-weekly 8 \
+    forget --group-by tags --tag keysearcher-database \
+    --keep-daily 14 --keep-weekly 8 \
     --keep-monthly 12 --prune
 
 find "$backup_dir" -type f -name 'keysearcher-*.sql.gz*' \

@@ -231,3 +231,18 @@ reported zero rows in each of the five expected tables for the as-yet empty
 database. It then removed the temporary container, volume and restored files.
 The bootstrap now creates both maintenance directories, and `restore-test.sh`
 reports an explicit ownership diagnostic if its workspace is not writable.
+
+### Scheduled backup retention correction
+
+The systemd service was installed and run manually before enabling its timer.
+It completed successfully and uploaded snapshot `056761f7`, but Restic listed
+that snapshot and `6b28ef5d` as separate retention groups. Each `docker compose
+run` maintenance container has a different generated hostname, while Restic's
+default retention grouping includes hostname and path. Left unchanged, the
+policy would retain a separate group for every run and fail to bound storage.
+
+The backup and forget commands now both use `--group-by tags`. The stable
+database tag identifies this backup set while excluding both the disposable
+hostname and the timestamped dump path. The daily timer remains disabled until
+a post-fix backup demonstrates that the policy treats the existing snapshots as
+one group.
