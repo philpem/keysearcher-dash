@@ -22,10 +22,10 @@ Record these values in the team's secret record before starting:
 | `DEPLOY_PRIVATE_KEY` | Matching private key, stored only in GitHub |
 | `CADDY_EMAIL` | Certificate-expiry contact address |
 | `GHCR_USER` / `GHCR_TOKEN` | Read-only package credential for the Droplet |
-| `RESTIC_REPOSITORY` | Spaces URL ending in the dedicated backup prefix |
+| `RESTIC_REPOSITORY` | S3-compatible URL ending in the dedicated backup prefix |
 | `RESTIC_PASSWORD` | Independent encryption secret held in the secret record |
-| `SPACES_ACCESS_KEY_ID` | Key restricted to the backup Space |
-| `SPACES_SECRET_ACCESS_KEY` | Matching Spaces secret |
+| `BACKUP_ACCESS_KEY_ID` | Access-key ID restricted to the backup bucket |
+| `BACKUP_SECRET_ACCESS_KEY` | Matching restricted secret key |
 
 Generate a dedicated deployment key with `ssh-keygen -t ed25519 -f
 keysearcher-deploy`. Do not reuse a personal SSH key.
@@ -137,11 +137,24 @@ output. `deploy.sh` refuses an environment file that is not owned by the
 deployment user with mode `0400` or `0600`, or which still contains a value from
 the checked-in example.
 
-Create a private DigitalOcean Space in the chosen region and a restricted access
-key for that Space. Set `RESTIC_REPOSITORY` in the form
-`s3:https://REGION.digitaloceanspaces.com/BUCKET/keysearcher`; Restic encrypts all
-repository contents with `RESTIC_PASSWORD` before upload. Store that password
-separately from the Droplet—losing it makes the backups unrecoverable.
+Create a private Backblaze B2 bucket and a standard application key restricted
+to that bucket. Use the S3-compatible API: the application key ID is
+`BACKUP_ACCESS_KEY_ID`, and the application key is
+`BACKUP_SECRET_ACCESS_KEY`. A bucket-restricted key may also need
+`listAllBucketNames`; Restic needs permission to list, read, write and delete
+objects for backup, restore and pruning. Do not use a master application key.
+
+Copy the bucket's exact S3 endpoint from Backblaze and set
+`RESTIC_REPOSITORY` in the form
+`s3:https://s3.REGION.backblazeb2.com/BUCKET/keysearcher`. Configure the bucket
+lifecycle to keep only the latest object version so Restic pruning does not
+leave chargeable hidden versions indefinitely. See the
+[Restic B2 guidance](https://restic.readthedocs.io/en/stable/030_preparing_a_new_repo.html#backblaze-b2)
+and [Backblaze application-key mapping](https://www.backblaze.com/docs/cloud-storage-s3-compatible-app-keys).
+
+Restic encrypts repository contents with `RESTIC_PASSWORD` before upload. Store
+that password separately from the Droplet; losing it makes the backups
+unrecoverable.
 
 While the GHCR package is private, create a fine-grained token that can only read
 the package, then authenticate once on the Droplet:

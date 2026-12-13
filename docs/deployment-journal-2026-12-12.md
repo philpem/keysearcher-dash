@@ -149,3 +149,15 @@ Before creating `.env`, `deploy.sh` was updated to require that file to be owned
 by the deployment user with mode `0400` or `0600`. It also rejects known example
 and placeholder values before pulling an image or changing Docker state. This
 turns an incompletely edited template into an explicit preflight failure.
+
+### Backup provider
+
+Backblaze B2 was selected instead of DigitalOcean Spaces. The deployment uses
+B2's S3-compatible API, as recommended by Restic, with a standard application
+key restricted to the backup bucket. Provider-specific `SPACES_*` environment
+names were replaced with `BACKUP_ACCESS_KEY_ID` and
+`BACKUP_SECRET_ACCESS_KEY`; the container maps these values to the AWS-compatible
+variables consumed by Restic's S3 backend.
+
+The DigitalOcean Cloud Firewall remains disabled by operator choice. UFW is the
+active host firewall and exposes only key-only SSH, HTTP and HTTPS.

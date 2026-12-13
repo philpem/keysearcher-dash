@@ -72,10 +72,10 @@ jobs:
           KEYSEARCHER_NODE_CREDENTIAL_PEPPER: abcdef0123456789abcdef0123456789
           KEYSEARCHER_DOMAIN: search.example.org
           CADDY_EMAIL: operations@example.org
-          RESTIC_REPOSITORY: s3:https://lon1.digitaloceanspaces.com/example/keysearcher
+          RESTIC_REPOSITORY: s3:https://s3.example.invalid/example/keysearcher
           RESTIC_PASSWORD: test-only-restic-password
-          SPACES_ACCESS_KEY_ID: test-only-access-key
-          SPACES_SECRET_ACCESS_KEY: test-only-secret-key
+          BACKUP_ACCESS_KEY_ID: test-only-access-key
+          BACKUP_SECRET_ACCESS_KEY: test-only-secret-key
         run: |
           shellcheck deploy/*.sh
           sh -n deploy/*.sh
