@@ -2,8 +2,10 @@
 
 This process communicates only through worker API v1 and has no application or
 database imports. It is intentionally separate from the production C++ client so
-fault injection can never become a client runtime option. The simulator accepts
-only a loopback server and emits a credential-free JSON transcript summary.
+fault injection can never become a client runtime option. Loopback targets need
+no further opt-in. A remote target must use HTTPS and name the exact expected
+test-campaign UUID; the simulator checks the assignment before submitting false
+evidence. Output is a credential-free JSON transcript summary.
 """
 
 import argparse
@@ -18,20 +20,25 @@ import uuid
 from typing import Any
 
 
-def _validated_server(server: str) -> str:
-    """Return a normalized loopback HTTP origin or reject the target."""
+def _validated_server(server: str, expected_campaign_id: uuid.UUID | None) -> str:
+    """Return a safe test origin or reject insufficient remote safeguards."""
 
     parsed = urllib.parse.urlsplit(server)
     if (
-        parsed.scheme != "http"
-        or parsed.hostname not in {"127.0.0.1", "localhost"}
-        or parsed.username is not None
+        parsed.username is not None
         or parsed.password is not None
         or parsed.path not in {"", "/"}
         or parsed.query
         or parsed.fragment
     ):
-        raise ValueError("the fault simulator accepts only a loopback HTTP origin")
+        raise ValueError("server must be an HTTP(S) origin without credentials")
+    is_loopback = parsed.hostname in {"127.0.0.1", "localhost"}
+    if is_loopback and parsed.scheme != "http":
+        raise ValueError("loopback fault simulation requires HTTP")
+    if not is_loopback and parsed.scheme != "https":
+        raise ValueError("remote fault simulation requires HTTPS")
+    if not is_loopback and expected_campaign_id is None:
+        raise ValueError("remote fault simulation requires --expected-campaign-id")
     return server.rstrip("/")
 
 
@@ -71,10 +78,12 @@ def _require_status(operation: str, status: int, expected: int) -> None:
         raise RuntimeError(f"{operation} returned HTTP {status}; expected {expected}")
 
 
-def simulate_false_negative(server: str) -> dict[str, str]:
+def simulate_false_negative(
+    server: str, expected_campaign_id: uuid.UUID | None = None
+) -> dict[str, str]:
     """Register one contributor and falsely complete its first WU as not found."""
 
-    server = _validated_server(server)
+    server = _validated_server(server, expected_campaign_id)
     node_id = str(uuid.uuid4())
     executor_id = str(uuid.uuid4())
     credential = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip("=")
@@ -107,6 +116,20 @@ def simulate_false_negative(server: str) -> dict[str, str]:
     completion_path = (
         f"/api/worker/v1/nodes/{node_id}/assignments/{assignment_id}/completion"
     )
+    campaign_id = uuid.UUID(assignment["campaign_id"])
+    if expected_campaign_id is not None and campaign_id != expected_campaign_id:
+        # Release the accidentally leased unit without claiming any search
+        # result. This keeps a mistyped campaign UUID from delaying real work.
+        release_status, _release = _request(
+            server,
+            completion_path,
+            {"outcome": "execution_error", "candidates_tested": 0, "elapsed_ms": 1},
+            credential,
+        )
+        _require_status("mismatched campaign lease release", release_status, 201)
+        raise RuntimeError(
+            f"assigned campaign {campaign_id}; expected {expected_campaign_id}"
+        )
     status, completion = _request(
         server,
         completion_path,
@@ -121,6 +144,7 @@ def simulate_false_negative(server: str) -> dict[str, str]:
     return {
         "node_id": node_id,
         "executor_id": executor_id,
+        "campaign_id": str(campaign_id),
         "assignment_id": assignment_id,
         "accepted": str(completion["accepted"]).lower(),
         "validation_state": completion["validation_state"],
@@ -130,9 +154,12 @@ def simulate_false_negative(server: str) -> dict[str, str]:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--server", required=True)
+    parser.add_argument("--expected-campaign-id", type=uuid.UUID)
     arguments = parser.parse_args()
     try:
-        transcript = simulate_false_negative(arguments.server)
+        transcript = simulate_false_negative(
+            arguments.server, arguments.expected_campaign_id
+        )
     except (RuntimeError, TypeError, KeyError, ValueError) as error:
         print(f"api_worker_simulator: {error}", file=sys.stderr)
         return 1

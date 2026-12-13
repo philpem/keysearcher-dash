@@ -82,6 +82,20 @@ KEYSEARCHER_DATABASE_URL="$TEST_DATABASE_URL" \
 The staging gate is disabled during the ordinary test suite and must be enabled
 deliberately with `KEYSEARCHER_RUN_STAGING=1`.
 
+The deliberately incorrect API simulator can exercise qualification rejection
+against a deployed test campaign. Remote use requires HTTPS and the exact
+campaign UUID returned by `campaign-status`; it verifies that UUID before
+submitting false evidence and never prints its temporary bearer credential:
+
+```sh
+uv run python tests/support/api_worker_simulator.py \
+  --server https://keysearcher.example \
+  --expected-campaign-id TEST_CAMPAIGN_UUID
+```
+
+Never run the simulator while a recovery campaign is active. Its purpose is to
+submit a known false negative during an explicitly bounded staging campaign.
+
 The application exposes `/health/live` for process liveness and `/health/ready`
 for database readiness. Neither endpoint returns configuration or exception
 details.

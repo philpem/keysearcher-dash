@@ -43,6 +43,38 @@ REGISTRATION_PATTERN = re.compile(
 )
 
 
+def test_fault_simulator_requires_exact_campaign_for_remote_target() -> None:
+    """Keep deliberate false evidence scoped to an explicit HTTPS campaign."""
+
+    simulator = Path(__file__).parent / "support" / "api_worker_simulator.py"
+    missing_campaign = subprocess.run(  # noqa: S603
+        [sys.executable, str(simulator), "--server", "https://staging.example"],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    assert missing_campaign.returncode == 1
+    assert "requires --expected-campaign-id" in missing_campaign.stderr
+
+    insecure_remote = subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            str(simulator),
+            "--server",
+            "http://staging.example",
+            "--expected-campaign-id",
+            "00000000-0000-0000-0000-000000000001",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    assert insecure_remote.returncode == 1
+    assert "requires HTTPS" in insecure_remote.stderr
+
+
 def _worker_binary() -> Path:
     configured_path = os.environ.get("KEYSEARCHER_WORKER_BINARY")
     if configured_path is None:
