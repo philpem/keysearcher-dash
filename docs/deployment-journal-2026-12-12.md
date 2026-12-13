@@ -475,3 +475,19 @@ false negative for the positive diagnostic from an untrusted API simulator; the
 server retained it as failed evidence and issued no campaign work to that
 executor. Separate administrator commands completed the campaign and disclosed
 the verified test key. The complete harness passed in 4.31 seconds.
+
+## AMD and Intel backend-kind production migration
+
+Dashboard merge commit `8e64540` extended the worker API and persisted
+executor/assignment constraints to accept the optional `hip` and `sycl` GPU
+backend kinds. Migration `73fbc8a52b19` retains `cpu`, `cuda` and `fpga`, and
+its downgrade refuses to discard rows that use either newly admitted kind.
+
+Production workflow run `49152420373` passed lint, formatting, dependency
+audit, migration drift, 55 PostgreSQL-backed tests, container construction and
+immutable publication. It deployed
+`ghcr.io/philpem/keysearcher-dash@sha256:b43e7ac513371d9c61369e5ba5600bbca5c0a271347c9e9f924cfa9067738e82`.
+The remote deploy applied `f806a073c3dd -> 73fbc8a52b19`, reported the database
+and application containers healthy, and completed its readiness check. A
+separate public request to `https://keysearcher.philpem.me.uk/health/ready`
+returned `200` with `{"status":"ok"}` after the workflow completed.
