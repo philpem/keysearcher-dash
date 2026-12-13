@@ -22,6 +22,10 @@ export KEYSEARCHER_HOST_UID KEYSEARCHER_HOST_GID
 
 umask 077
 mkdir -p "$restore_base"
+if [ ! -w "$restore_base" ]; then
+    echo "restore-test: restore directory is not writable: $restore_base" >&2
+    exit 1
+fi
 restore_dir=$(mktemp -d "$restore_base/restore-test.XXXXXX")
 identifier=$(basename "$restore_dir" | tr -cd 'A-Za-z0-9_.-')
 container="keysearcher-$identifier"

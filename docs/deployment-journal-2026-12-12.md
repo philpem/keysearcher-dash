@@ -215,3 +215,19 @@ Caddyfile does not change the container definition. A manual zero-downtime
 returned `421` while readiness continued to return `200`. `deploy.sh` now
 performs that reload explicitly and fails the deployment if it cannot be
 applied, preventing future asset-only proxy changes from remaining dormant.
+
+### First isolated restore test
+
+The first restore attempt stopped before downloading data because
+`/srv/keysearcher/restore` was owned by root. Docker had created the missing
+bind-mount source directory when Restic was first run; the bootstrap script had
+created the backup directory but omitted the restore directory. The host
+directory was corrected to mode `0700` and ownership
+`keysearcher-deploy:keysearcher-deploy`.
+
+The retry downloaded snapshot `6b28ef5d`, verified and restored its compressed
+dump into a disposable PostgreSQL container with networking disabled, and
+reported zero rows in each of the five expected tables for the as-yet empty
+database. It then removed the temporary container, volume and restored files.
+The bootstrap now creates both maintenance directories, and `restore-test.sh`
+reports an explicit ownership diagnostic if its workspace is not writable.

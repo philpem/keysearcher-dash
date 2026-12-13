@@ -62,7 +62,7 @@ chown "$deploy_user:$deploy_user" "$deploy_home/.ssh/authorized_keys"
 chmod 0600 "$deploy_home/.ssh/authorized_keys"
 install -d -m 0750 -o "$deploy_user" -g "$deploy_user" "$deployment_dir"
 install -d -m 0700 -o "$deploy_user" -g "$deploy_user" \
-    "$deployment_dir/backups"
+    "$deployment_dir/backups" "$deployment_dir/restore"
 printf '%s ALL=(ALL) NOPASSWD: ALL\n' "$deploy_user" \
     >/etc/sudoers.d/keysearcher-deploy
 chmod 0440 /etc/sudoers.d/keysearcher-deploy
