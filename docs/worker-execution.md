@@ -57,8 +57,9 @@ executor database.
 
 ## GPU discovery and selection
 
-The worker discovers GPUs automatically unless the operator disables discovery
-or selects a restricted set. The intended command-line controls are:
+The worker discovers built-in CUDA GPUs automatically unless the operator
+disables discovery or selects a restricted set. HIP and SYCL providers will use
+the same controls when their provider modules are implemented:
 
 ```text
 --gpus auto          Discover every supported GPU; this is the default.
@@ -254,18 +255,15 @@ does not grant trust or increase reputation.
 
 ## Implementation order
 
-1. Replace backend-kind lists with stable executor-instance specifications.
-2. Add tolerant CUDA device enumeration, multi-GPU state naming and discovery
-   tests while retaining the current CUDA kernel.
-3. Define and test the versioned C provider ABI, then adapt CUDA to prove it.
-4. Build the core ELF with reproducible static dependencies and an ELF
+1. Define and test the versioned C provider ABI, then adapt CUDA to prove it.
+2. Build the core ELF with reproducible static dependencies and an ELF
    dependency allow-list test.
-5. Add HIP discovery and kernel equivalence tests on AMD hardware.
-6. Add SYCL/Level Zero discovery and kernel equivalence tests on Intel Arc Pro
+3. Add HIP discovery and kernel equivalence tests on AMD hardware.
+4. Add SYCL/Level Zero discovery and kernel equivalence tests on Intel Arc Pro
    hardware.
-7. Build and smoke-test the multigpu AppImage with no loader environment
+5. Build and smoke-test the multigpu AppImage with no loader environment
    overrides.
-8. Integrate the FPGA backend after its runtime-target UART image is committed
+6. Integrate the FPGA backend after its runtime-target UART image is committed
    and qualified. Add multiple named FPGA instances before adding PCI Express.
 
 Each provider milestone requires independent equivalence tests against the
