@@ -1,0 +1,252 @@
+# Worker execution and distribution specification
+
+This document defines the target worker architecture for CPU, GPU and FPGA
+execution. It separates implemented behaviour from planned interfaces so the
+worker API continues to describe only features that are available.
+
+## Objectives
+
+The worker must:
+
+- run CPU and every usable GPU concurrently without requiring device indices;
+- support any number of explicitly configured FPGAs;
+- retain a single node identity while scheduling each compute device as an
+  independent executor;
+- start and perform CPU work when no supported GPU is present;
+- ignore unrelated display adapters and installed runtimes with no compatible
+  hardware;
+- recover each executor's assignment independently after interruption; and
+- provide a download-and-run release that requires no `LD_LIBRARY_PATH` or
+  `LD_PRELOAD` configuration.
+
+GPU discovery is permissive by default. An unavailable or incompatible GPU
+provider does not prevent CPU or FPGA execution. An explicitly required device
+is an error if it cannot be initialised and qualified.
+
+## Node and executor model
+
+A node represents one host installation and owns one UUID and bearer
+credential. Each independently scheduled compute device is an executor with its
+own UUID, benchmark, diagnostic generation, assignment and durable state.
+
+Examples of distinct executors on one node include:
+
+- one configured CPU executor;
+- each physical NVIDIA, AMD or Intel GPU;
+- each explicitly named FPGA; and
+- two devices of the same provider, such as two CUDA GPUs.
+
+Executor identity must not depend on enumeration order. GPU executors use a
+stable local hardware identifier, preferring a provider UUID and otherwise a
+PCI domain, bus, device and function tuple. FPGA executors use the operator's
+stable name. Hardware serial numbers and local device paths remain private to
+the worker; the server receives the executor UUID and non-sensitive capability
+metadata.
+
+The local state directory has one shared identity and one database per executor:
+
+```text
+node.identity
+executor-cpu.db
+executor-gpu-<stable-id>.db
+executor-fpga-<name>.db
+```
+
+Removing or reordering hardware must not cause another device to inherit its
+executor database.
+
+## GPU discovery and selection
+
+The worker discovers GPUs automatically unless the operator disables discovery
+or selects a restricted set. The intended command-line controls are:
+
+```text
+--gpus auto          Discover every supported GPU; this is the default.
+--no-gpus            Disable GPU discovery.
+--gpu DEVICE-ID      Restrict execution to a named discovered device.
+--require-gpu        Fail if no selected GPU passes initialisation and self-test.
+--list-devices       List discovery results without registering executors.
+```
+
+Discovery follows these stages:
+
+1. Inspect Linux PCI and Direct Rendering Manager device information for known
+   compute vendors: NVIDIA (`0x10de`), AMD (`0x1002`) and Intel (`0x8086`).
+2. Ignore other vendors, including Matrox display adapters exposed by remote
+   management controllers.
+3. Load only the providers applicable to discovered vendors. If platform
+   enumeration is unavailable, probe every provider and treat absence as a
+   normal result.
+4. Ask each provider to enumerate usable compute devices.
+5. Deduplicate a physical device exposed by more than one API using its UUID or
+   PCI identity.
+6. Prefer the native provider: CUDA for NVIDIA, HIP for AMD and SYCL/Level Zero
+   for Intel.
+7. Run a backend self-test before creating or resuming the executor.
+
+The following conditions are non-fatal during automatic discovery:
+
+- a provider plugin is absent;
+- a vendor runtime or driver library is absent;
+- a runtime is installed but reports no compatible device;
+- a display adapter has no supported compute provider; and
+- one device fails initialisation while another executor remains usable.
+
+The worker reports these conditions as concise diagnostics. An explicit device
+selection or `--require-gpu` converts the applicable condition into a startup
+failure.
+
+## GPU provider interface
+
+GPU providers use a versioned C application binary interface (ABI). CUDA, HIP
+and SYCL are built with different compilers and runtimes, so C++ objects,
+exceptions and standard-library types must not cross the shared-library
+boundary.
+
+The provider ABI supplies:
+
+- provider and ABI versions;
+- device enumeration and stable device properties;
+- executor creation and destruction;
+- benchmarking;
+- complete-fibre interval search;
+- candidate and contiguous-progress callbacks; and
+- status codes with bounded diagnostic text.
+
+The main executable adapts this interface to the internal `SearchBackend`
+contract. Providers must report every candidate and must continue through the
+complete assigned interval. The main executable verifies every reported
+candidate with the portable reference implementation before submitting it.
+
+Provider libraries are loaded from the read-only installation directory using
+absolute paths and `dlopen` with `RTLD_NOW | RTLD_LOCAL`. The worker does not
+search the current directory or an operator-controlled plugin path.
+
+The initial provider mapping is:
+
+| Provider | Hardware | Runtime boundary |
+| --- | --- | --- |
+| CUDA | NVIDIA | CUDA runtime included; host NVIDIA driver required |
+| HIP | AMD | HIP provider and userspace runtime included where practical; host AMD kernel driver required |
+| SYCL/Level Zero | Intel | SYCL provider and userspace runtime included; host Intel Level Zero driver required |
+
+The CUDA implementation may remain linked into the core ELF during the first
+provider-ABI milestone. Moving it behind the same ABI later must not change
+executor identity or server protocol.
+
+## FPGA configuration and transports
+
+FPGAs are never inferred from generic serial or PCI devices. The operator names
+and configures each board explicitly:
+
+```sh
+--fpga fpga-a=uart:/dev/serial/by-id/usb-example-a
+--fpga fpga-b=uart:/dev/serial/by-id/usb-example-b
+```
+
+Stable `/dev/serial/by-id` paths are preferred to enumeration-dependent names
+such as `/dev/ttyUSB0`. Duplicate FPGA names, duplicate exclusive device paths
+and unsupported transport schemes are startup errors.
+
+The FPGA compute backend is independent of its transport. The first transport
+uses the versioned UART protocol. A later PCI Express implementation can use the
+same executor and search interfaces:
+
+```sh
+--fpga fpga-c=pcie:0000:05:00.0
+```
+
+Each FPGA has an independent executor UUID and state database. A failed FPGA
+does not stop CPU, GPU or other FPGA executors unless it was explicitly marked
+as required.
+
+## Release formats and library resolution
+
+Two release artefacts are planned.
+
+### Core Linux ELF
+
+`keysearcher-linux-x86_64` contains:
+
+- CPU execution;
+- FPGA orchestration and transports;
+- the NVIDIA CUDA backend;
+- SQLite;
+- a minimal HTTP, TLS and certificate-validation stack; and
+- the C++ and compiler support libraries where static linkage is practical.
+
+The CUDA runtime is included. Absence of an NVIDIA driver or device is a normal
+discovery result rather than an ELF loader failure. The executable retains only
+unavoidable host boundaries, including glibc and the installed GPU driver.
+
+### Multi-GPU AppImage
+
+`keysearcher-multigpu-x86_64.AppImage` contains the core executable plus AMD HIP
+and Intel SYCL/Level Zero providers and their distributable userspace
+dependencies. The AppImage has one user-facing command.
+
+The installed layout is:
+
+```text
+usr/bin/keysearcher_worker
+usr/lib/
+usr/lib/keysearcher/backends/libkeysearcher_hip.so
+usr/lib/keysearcher/backends/libkeysearcher_sycl.so
+usr/lib/keysearcher/providers/...
+```
+
+CMake sets relative `$ORIGIN` RUNPATHs for the executable and providers. Provider
+loading uses absolute paths derived from the executable's installation root.
+Users do not set `LD_LIBRARY_PATH` or `LD_PRELOAD`.
+
+CI must verify each release in a clean environment with both variables unset.
+It must also inspect ELF dependencies, test a machine with no supported GPU and
+test installed runtimes that report no matching device. Release output includes
+checksums, dependency licences and a software bill of materials.
+
+No separate no-GPU release is planned. The core ELF starts without a GPU and
+continues with CPU and configured FPGA executors.
+
+## Control-plane implications
+
+Worker API v1 currently accepts `cpu`, `cuda` and `fpga` backend kinds. HIP and
+SYCL support requires a coordinated API and database migration before those
+providers can register.
+
+Executor registration must eventually distinguish:
+
+- worker release version;
+- backend kind;
+- backend or kernel build version;
+- a non-secret configuration fingerprint; and
+- non-sensitive device capabilities.
+
+A changed fingerprint advances the executor configuration generation, clears
+its benchmark and requires fresh positive and negative diagnostics. These fields
+are unauthenticated client claims and do not grant trust.
+
+Reputation must be scoped to an executor configuration rather than only the
+node, backend kind and worker version. This prevents one faulty GPU from sharing
+probation or reputation with another GPU of the same kind on the same host.
+
+## Implementation order
+
+1. Replace backend-kind lists with stable executor-instance specifications.
+2. Add tolerant CUDA device enumeration, multi-GPU state naming and discovery
+   tests while retaining the current CUDA kernel.
+3. Define and test the versioned C provider ABI, then adapt CUDA to prove it.
+4. Build the core ELF with reproducible static dependencies and an ELF
+   dependency allow-list test.
+5. Extend worker API registration with backend build and configuration
+   fingerprints; migrate reputation scoping to executor configurations.
+6. Add HIP discovery and kernel equivalence tests on AMD hardware.
+7. Add SYCL/Level Zero discovery and kernel equivalence tests on Intel Arc Pro
+   hardware.
+8. Build and smoke-test the multigpu AppImage with no loader environment
+   overrides.
+9. Integrate the FPGA backend after its runtime-target UART image is committed
+   and qualified. Add multiple named FPGA instances before adding PCI Express.
+
+Each provider milestone requires independent equivalence tests against the
+portable reference, server-issued positive and negative diagnostics, sustained
+benchmarking and a release-host smoke test.

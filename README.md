@@ -17,6 +17,11 @@ Administration uses explicit, audited Flask CLI commands over SSH. The browser
 surface is public and read-only, avoiding a second administrator authentication
 and mutation boundary for the initial single-operator deployment.
 
+The target CPU, GPU and FPGA executor architecture, automatic GPU discovery and
+ELF/AppImage distribution model are specified in
+[`docs/worker-execution.md`](docs/worker-execution.md). The OpenAPI document
+continues to describe only backend kinds implemented by the live server.
+
 ## Local setup
 
 Python 3.12, [uv](https://docs.astral.sh/uv/), Docker and the Docker Compose
