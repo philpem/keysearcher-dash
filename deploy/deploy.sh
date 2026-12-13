@@ -71,6 +71,11 @@ docker compose --env-file "$environment_file" -f "$compose_file" \
     run --rm --no-deps app /app/.venv/bin/alembic upgrade head
 docker compose --env-file "$environment_file" -f "$compose_file" \
     up --detach --remove-orphans
+# Compose does not restart a running container when only a bind-mounted file
+# changes. Reload Caddy explicitly so a deployment cannot report success while
+# the proxy continues serving an older checked-in configuration.
+docker compose --env-file "$environment_file" -f "$compose_file" \
+    exec -T proxy caddy reload --config /etc/caddy/Caddyfile
 
 attempt=0
 until [ "$attempt" -ge 24 ]; do

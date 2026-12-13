@@ -206,7 +206,8 @@ deployment job.
 
 Every successful push to protected `master` now runs tests, publishes an image to
 GHCR, addresses it by registry digest, uploads only the deployment assets, creates
-a pre-migration backup on upgrades, applies migrations, and waits for readiness.
+a pre-migration backup on upgrades, applies migrations, reloads the checked-in
+Caddy configuration, and waits for readiness.
 
 ## 5. First deployment and validation
 

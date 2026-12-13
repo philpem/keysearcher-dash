@@ -203,3 +203,15 @@ Indication value, but its default no-route response was an ambiguous empty
 successfully validated the revised configuration. The revised asset must be
 deployed and the public `421` response confirmed before the rehearsal is
 accepted.
+
+Commit `f593609` passed CI and published digest
+`sha256:3b292ff31cccf3488aa393daadc46cd678884bab02a7eb489eb6bca9df07dab7`.
+The upgrade created and uploaded Restic snapshot `6b28ef5d`, reapplied the
+already-current schema without error, and made the new application image ready.
+
+Compose did not recreate the running proxy because changing a bind-mounted
+Caddyfile does not change the container definition. A manual zero-downtime
+`caddy reload` activated the configuration; the public mismatch probe then
+returned `421` while readiness continued to return `200`. `deploy.sh` now
+performs that reload explicitly and fails the deployment if it cannot be
+applied, preventing future asset-only proxy changes from remaining dormant.
