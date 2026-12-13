@@ -137,3 +137,15 @@ The production Compose file was updated before first deployment to limit every
 container's Docker `json-file` logs to five 10 MiB files. This prevents
 application, proxy, database or maintenance-container logs from growing without
 bound on the 24 GiB root filesystem.
+
+### Deployment assets and secret preflight
+
+After commit `3814988` passed CI and published an immutable image, the same
+non-secret archive layout used by GitHub Actions was installed in
+`/srv/keysearcher`. No containers were started and the automatic deployment gate
+remained disabled.
+
+Before creating `.env`, `deploy.sh` was updated to require that file to be owned
+by the deployment user with mode `0400` or `0600`. It also rejects known example
+and placeholder values before pulling an image or changing Docker state. This
+turns an incompletely edited template into an explicit preflight failure.

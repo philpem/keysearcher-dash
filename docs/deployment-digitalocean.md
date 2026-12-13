@@ -133,7 +133,9 @@ chmod 0600 /srv/keysearcher/.env
 
 Use only hexadecimal for `POSTGRES_PASSWORD`; it is interpolated into a database
 URL. Never commit `.env`, paste it into an issue, or include it in diagnostic
-output.
+output. `deploy.sh` refuses an environment file that is not owned by the
+deployment user with mode `0400` or `0600`, or which still contains a value from
+the checked-in example.
 
 Create a private DigitalOcean Space in the chosen region and a restricted access
 key for that Space. Set `RESTIC_REPOSITORY` in the form

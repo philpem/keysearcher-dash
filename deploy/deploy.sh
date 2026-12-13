@@ -30,6 +30,24 @@ if [ ! -r "$compose_file" ]; then
     echo "deploy: cannot read $compose_file" >&2
     exit 1
 fi
+environment_mode=$(stat -c '%a' "$environment_file")
+case "$environment_mode" in
+    400|600) ;;
+    *)
+        echo "deploy: $environment_file must have mode 0400 or 0600" >&2
+        exit 1
+        ;;
+esac
+environment_owner=$(stat -c '%u' "$environment_file")
+if [ "$environment_owner" -ne "$(id -u)" ]; then
+    echo "deploy: $environment_file must be owned by the deployment user" >&2
+    exit 1
+fi
+if grep -Eq 'replace-with-|example\.org|example-bucket|test-only-' \
+    "$environment_file"; then
+    echo "deploy: $environment_file still contains example values" >&2
+    exit 1
+fi
 
 exec 9>"$lock_file"
 if ! flock -n 9; then
