@@ -220,6 +220,8 @@ KEYSEARCHER_IMAGE=$(cat current-image) docker compose \
   --env-file .env -f compose.production.yaml ps
 curl --fail --silent --show-error https://KEYSEARCHER_DOMAIN/health/ready
 curl --silent --show-error --head https://KEYSEARCHER_DOMAIN/
+curl --silent --show-error --output /dev/null --write-out '%{http_code}\n' \
+  --header 'Host: invalid.example' https://KEYSEARCHER_DOMAIN/health/live
 ss -lnt
 docker stats --no-stream
 free -h
@@ -229,7 +231,10 @@ journalctl -k | grep -i -E 'oom|out of memory' || true
 
 Expect all three containers to be running, readiness to return
 `{"status":"ok"}`, HTTPS to include the application's security headers, and no
-public listener on port 5432. Each container uses Docker's `json-file` logging
+public listener on port 5432. The invalid-host probe must return `421`; Caddy
+requires the TLS Server Name Indication (SNI) value and HTTP `Host` header to
+match, while Flask independently limits accepted host names. Each container
+uses Docker's `json-file` logging
 driver with five 10 MiB files, preventing unbounded logs from filling a small
 Droplet disk. Caddy obtains and renews the certificate
 automatically when DNS is correct and ports 80/443 are reachable; see the

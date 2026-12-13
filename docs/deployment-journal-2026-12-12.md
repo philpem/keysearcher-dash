@@ -161,3 +161,45 @@ variables consumed by Restic's S3 backend.
 
 The DigitalOcean Cloud Firewall remains disabled by operator choice. UFW is the
 active host firewall and exposes only key-only SSH, HTTP and HTTPS.
+
+### Backup repository initialization
+
+The production `.env` was migrated to the provider-neutral backup variable
+names and revalidated without printing its values. Restic authenticated to the
+Backblaze B2 S3-compatible endpoint and initialized repository
+`dc2bf8d496`. Listing snapshots then succeeded and correctly returned an empty
+repository. No database snapshot existed yet because the application had not
+been deployed.
+
+### First production deployment
+
+CI run `49046159899` passed its test and publish jobs for commit `91df64a`; the
+production deploy job remained disabled. GHCR authentication was tested from
+the Droplet, and the published image was resolved to immutable digest
+`sha256:23fe651c20893a044c1c05bc89f83395706e1fe87794671389ae173155e3d1e2`.
+
+The manual first deployment started PostgreSQL, applied all migrations through
+`ae2c4800f4c1`, and started the application and Caddy. The deploy script's
+internal readiness check passed and recorded that digest in `current-image`.
+The public `/health/ready` endpoint returned `200` with `{"status":"ok"}` over a
+valid certificate and included the configured security headers. Plain HTTP
+redirected to HTTPS with status `308`. The status page returned the expected
+`404` because no campaign has been created.
+
+Only SSH, HTTP and HTTPS were publicly bound; PostgreSQL and the application
+port remained private Docker-network listeners. At idle, the application used
+about 130 MiB, PostgreSQL 61 MiB and Caddy 13 MiB. The host reported 396 MiB of
+available memory, no swap, and 20 GiB free on its 24 GiB root filesystem. No
+out-of-memory event was observed.
+
+### TLS host-name hardening found during validation
+
+Flask rejected a direct request with an untrusted `Host` value with status
+`400`, confirming that the configured trusted-host boundary is active. Caddy
+did not forward a request whose HTTP `Host` differed from the TLS Server Name
+Indication value, but its default no-route response was an ambiguous empty
+`200`. The checked-in Caddyfile now enables `strict_sni_host`, which returns
+`421 Misdirected Request` for this mismatch. The Caddy 2.10.2 production image
+successfully validated the revised configuration. The revised asset must be
+deployed and the public `421` response confirmed before the rehearsal is
+accepted.

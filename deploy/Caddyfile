@@ -1,5 +1,11 @@
 {
 	email {$CADDY_EMAIL}
+	# Reject domain-fronting requests whose HTTP Host differs from the name
+	# authenticated by the TLS handshake. Flask independently validates Host,
+	# but rejecting the mismatch here avoids an ambiguous empty proxy response.
+	servers {
+		strict_sni_host on
+	}
 }
 
 {$KEYSEARCHER_DOMAIN} {
