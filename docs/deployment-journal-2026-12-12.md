@@ -246,3 +246,24 @@ database tag identifies this backup set while excluding both the disposable
 hostname and the timestamped dump path. The daily timer remains disabled until
 a post-fix backup demonstrates that the policy treats the existing snapshots as
 one group.
+
+Commit `90bc5f0` passed CI. Deployment of its image digest
+`sha256:c9e33442d48fc7579359a619f2bd2c85b4dc19c35294f5c90728064d52c1bcc6`
+used snapshot `056761f7` as its parent and created snapshot `61fa7b85`.
+Retention considered all three snapshots as one group, removed the redundant
+middle snapshot and pruned its unused repository data. It retained the oldest
+restore-tested snapshot and the newest snapshot. The deployment also exercised
+the new automatic Caddy reload and passed application readiness.
+
+The daily systemd timer was then enabled. Its first scheduled activation is
+03:15 UTC with up to 30 minutes of randomized delay; `Persistent=true` catches
+up after downtime. Final checks found all three production containers healthy,
+376 MiB of host memory available, no disposable restore resources, public
+readiness `200`, and TLS/Host mismatch rejection `421`. `current-image` records
+the `c9e334...bcc6` digest and `previous-image` retains the prior healthy digest
+for application rollback.
+
+After the manual deployment, backup and restore gates passed, the GitHub
+repository variable `ENABLE_PRODUCTION_DEPLOYMENT` was set to `true`. The push
+containing this journal update is the first end-to-end validation of the
+GitHub-hosted production deployment job.
