@@ -37,6 +37,7 @@ markers = [
 [tool.ruff]
 line-length = 88
 target-version = "py312"
+extend-exclude = ["vendor"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "RUF", "S", "UP", "W"]
