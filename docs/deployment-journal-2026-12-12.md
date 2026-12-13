@@ -446,3 +446,32 @@ the redacted node `3f6aa798…0860`. Campaign C therefore passed the complete
 physical FPGA path: allocation, accelerated fibre search, independent host
 recovery, candidate submission, authoritative validation, campaign completion
 and controlled disclosure.
+
+## Local NVIDIA CUDA qualification
+
+The core ELF published by client master CI run `49143555856` was qualified on
+an NVIDIA GeForce RTX 4060 with driver 580.196.07. Its SHA-256 was
+`12e43986182f406ea63c30e3b0d49c14b236adfe9b22189d0f48f50ae18890c0`.
+Device discovery reported the CPU and stable CUDA device without loader
+environment overrides. The CUDA backend contract test passed on the physical
+GPU. Standalone comparisons then tested 10,000 candidates through the full and
+fibre paths and 10,000 through the scalar and word-bitsliced fibre paths, with
+zero mismatches in both cases.
+
+A dedicated disposable PostgreSQL database hosted a single-fibre test campaign
+for target `d79f844a0369d048` and canonical range
+`[5090331686, 5090331687)`. The existing real-worker integration harness used
+the published ELF with only its CUDA backend enabled. It passed randomly ordered
+`known-negative-v2` and `known-positive-v2` diagnostics; the latter reported the
+exact key `00000000000000`. The executor fingerprint was
+`cuda-word-bitsliced-v1.8.9`, and its benchmark measured 35,730,092 candidates
+per second.
+
+The CUDA worker searched all 456,533 candidates, recovered
+`23242526272829`, and submitted it through the normal HTTP API. The server
+independently verified the candidate and accepted the trusted completion, giving
+exact allocated and validated coverage. The same harness submitted a deliberate
+false negative for the positive diagnostic from an untrusted API simulator; the
+server retained it as failed evidence and issued no campaign work to that
+executor. Separate administrator commands completed the campaign and disclosed
+the verified test key. The complete harness passed in 4.31 seconds.
