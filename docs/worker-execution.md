@@ -297,6 +297,14 @@ Completed milestones are:
    the production API. A bounded production test campaign then exercised work
    allocation, FPGA search, host exact-key recovery, candidate submission,
    trusted validation, campaign completion and disclosure.
+4. The published core ELF has been qualified with an NVIDIA GeForce RTX 4060
+   and driver 580.196.07. Direct reference-equivalence tests passed, including
+   boundary-fibre candidate reporting and 10,000-candidate full, scalar-fibre
+   and word-bitsliced comparisons. The server issued both known-answer
+   diagnostics through the normal worker API, then a bounded campaign exercised
+   CUDA search, candidate submission, server verification, trusted coverage,
+   administrator completion and disclosure. The worker benchmark measured
+   35,730,092 candidates per second.
 
 The next implementation order is:
 
