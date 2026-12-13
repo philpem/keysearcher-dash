@@ -225,9 +225,27 @@ A changed fingerprint advances the executor configuration generation, clears
 its benchmark and requires fresh positive and negative diagnostics. These fields
 are unauthenticated client claims and do not grant trust.
 
-Reputation must be scoped to an executor configuration rather than only the
-node, backend kind and worker version. This prevents one faulty GPU from sharing
-probation or reputation with another GPU of the same kind on the same host.
+Contributor reputation remains a property of the node and its claimed software
+profile. The node is responsible for results submitted by all of its executors;
+adding more devices must not create independent pools of honesty reputation.
+
+Executor health and qualification are separate from reputation. The control
+plane should retain private operator-visible evidence for each executor and
+configuration generation, including:
+
+- backend and kernel build identifiers;
+- non-sensitive device model and an optional private operator label;
+- the most recent self-test and server diagnostic results;
+- consecutive self-test or diagnostic failures;
+- the most recent successful audit; and
+- whether the executor is qualified, blocked or administratively disabled.
+
+A failed self-test or diagnostic blocks that executor configuration from new
+work. An audit disagreement affects node reputation because the server cannot
+distinguish faulty hardware from deliberate false evidence. Result quarantine
+can still use executor provenance to identify the work produced by the failing
+configuration. Executor health data is diagnostic evidence for operators; it
+does not grant trust or increase reputation.
 
 ## Implementation order
 
@@ -238,7 +256,8 @@ probation or reputation with another GPU of the same kind on the same host.
 4. Build the core ELF with reproducible static dependencies and an ELF
    dependency allow-list test.
 5. Extend worker API registration with backend build and configuration
-   fingerprints; migrate reputation scoping to executor configurations.
+   fingerprints, and add private per-executor health evidence while retaining
+   node-scoped reputation.
 6. Add HIP discovery and kernel equivalence tests on AMD hardware.
 7. Add SYCL/Level Zero discovery and kernel equivalence tests on Intel Arc Pro
    hardware.
