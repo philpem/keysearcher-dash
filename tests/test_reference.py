@@ -2,6 +2,7 @@
 
 import pytest
 
+from keysearcher_dash.diagnostics import DIAGNOSTIC_VECTORS
 from keysearcher_dash.reference import CANONICAL_GROUP_COUNT, reference_verifier
 
 
@@ -13,6 +14,28 @@ def test_known_candidate_and_fibre(app) -> None:
         assert reference_verifier.verifies(key, target)
         assert reference_verifier.fibre_group(key) == 0x12F684C26
         assert reference_verifier.fibre_size(0x12F684C26) == 456_533
+
+
+def test_active_diagnostics_are_one_candidate_known_answers(app) -> None:
+    """Keep executor qualification bounded independently of backend speed."""
+
+    positive, negative = DIAGNOSTIC_VECTORS
+    assert positive.expected_candidate == bytes(7)
+    assert negative.expected_candidate is None
+
+    with app.app_context():
+        assert (
+            reference_verifier.candidate_count(positive.first_group, positive.end_group)
+            == 1
+        )
+        assert reference_verifier.verifies(positive.expected_candidate, positive.target)
+        assert (
+            reference_verifier.candidate_count(negative.first_group, negative.end_group)
+            == 1
+        )
+        negative_candidate = bytes.fromhex("00000001000000")
+        assert reference_verifier.fibre_group(negative_candidate) == 1
+        assert not reference_verifier.verifies(negative_candidate, negative.target)
 
 
 def test_candidate_prefix_covers_exact_binary_keyspace(app) -> None:

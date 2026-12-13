@@ -222,11 +222,11 @@ def test_real_worker_and_false_negative_simulator(postgres_app, tmp_path: Path) 
 
         search_output = _run_worker(worker, server_url, state_path)
         assert "found 1" in search_output
-        assert "Passed backend diagnostic known-positive-v1" in search_output
-        assert "Passed backend diagnostic known-negative-v1" in search_output
+        assert "Passed backend diagnostic known-positive-v2" in search_output
+        assert "Passed backend diagnostic known-negative-v2" in search_output
         simulator_transcript = _run_false_negative_simulator(server_url)
         assert simulator_transcript["passed"] == "false"
-        assert simulator_transcript["diagnostic_id"] == "known-positive-v1"
+        assert simulator_transcript["diagnostic_id"] == "known-positive-v2"
     finally:
         server.shutdown()
         server.server_close()
@@ -257,11 +257,11 @@ def test_real_worker_and_false_negative_simulator(postgres_app, tmp_path: Path) 
             result for result in diagnostic_results if not result.passed
         ]
         assert {result.vector_id for result in trusted_diagnostics} == {
-            "known-positive-v1",
-            "known-negative-v1",
+            "known-positive-v2",
+            "known-negative-v2",
         }
         assert len(failed_diagnostics) == 1
-        assert failed_diagnostics[0].vector_id == "known-positive-v1"
+        assert failed_diagnostics[0].vector_id == "known-positive-v2"
 
 
 @pytest.mark.staging

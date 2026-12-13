@@ -29,6 +29,7 @@ from keysearcher_dash.work_sizing import MAX_CANDIDATES_PER_SECOND, rate_from_co
 KNOWN_GROUP = 0x12F684C26
 KNOWN_CANDIDATE = "23242526272829"
 KNOWN_TARGET = "d79f844a0369d048"
+DIAGNOSTIC_CANDIDATE = "00000000000000"
 
 
 class FixedClock:
@@ -79,14 +80,14 @@ def _complete_executor_diagnostics(client, identity) -> None:
         assert response.status_code == 201
         diagnostic = response.json["diagnostic"]
         diagnostic_id = diagnostic["diagnostic_id"]
-        if diagnostic_id == "known-positive-v1":
+        if diagnostic_id == "known-positive-v2":
             evidence = {
                 "configuration_generation": diagnostic["configuration_generation"],
                 "outcome": "candidate_reported",
-                "candidate": KNOWN_CANDIDATE,
+                "candidate": DIAGNOSTIC_CANDIDATE,
             }
         else:
-            assert diagnostic_id == "known-negative-v1"
+            assert diagnostic_id == "known-negative-v2"
             evidence = {
                 "configuration_generation": diagnostic["configuration_generation"],
                 "outcome": "not_found",
@@ -216,11 +217,43 @@ def test_benchmark_rejects_rate_larger_than_keyspace(postgres_app) -> None:
     assert response.json["code"] == "invalid_request"
 
 
+def test_legacy_diagnostic_submission_does_not_satisfy_active_gate(
+    postgres_app,
+) -> None:
+    """Accept an in-flight v1 result but continue to issue active v2 checks."""
+
+    postgres_app.config["DIAGNOSTIC_CHOICE_PROVIDER"] = lambda vectors: vectors[0]
+    with postgres_app.test_client() as client:
+        node_id, executor_id, auth = _registered_executor(
+            client, complete_diagnostics=False
+        )
+        legacy_result = client.post(
+            f"/api/worker/v1/nodes/{node_id}/executors/{executor_id}/diagnostics/"
+            "known-positive-v1",
+            json={
+                "configuration_generation": 0,
+                "outcome": "candidate_reported",
+                "candidate": KNOWN_CANDIDATE,
+            },
+            headers=_idempotency(auth),
+        )
+        assert legacy_result.status_code == 201
+        assert legacy_result.json["passed"] is True
+
+        active_work = client.post(
+            f"/api/worker/v1/nodes/{node_id}/executors/{executor_id}/work",
+            json={},
+            headers=_idempotency(auth),
+        )
+        assert active_work.status_code == 201
+        assert active_work.json["diagnostic"]["diagnostic_id"] == "known-positive-v2"
+
+
 def test_failed_diagnostic_blocks_work_until_configuration_changes(
     postgres_app,
 ) -> None:
     postgres_app.config["DIAGNOSTIC_CHOICE_PROVIDER"] = lambda vectors: next(
-        (vector for vector in vectors if vector.vector_id == "known-positive-v1"),
+        (vector for vector in vectors if vector.vector_id == "known-positive-v2"),
         vectors[0],
     )
     runner = postgres_app.test_cli_runner()
@@ -254,10 +287,11 @@ def test_failed_diagnostic_blocks_work_until_configuration_changes(
         diagnostic = client.post(work_path, json={}, headers=_idempotency(auth)).json[
             "diagnostic"
         ]
-        assert diagnostic["diagnostic_id"] == "known-positive-v1"
+        assert diagnostic["diagnostic_id"] == "known-positive-v2"
+        assert diagnostic["candidate_count"] == 1
         failed = client.post(
             f"/api/worker/v1/nodes/{node_id}/executors/{executor_id}/diagnostics/"
-            "known-positive-v1",
+            "known-positive-v2",
             json={
                 "configuration_generation": 0,
                 "outcome": "not_found",
