@@ -317,3 +317,55 @@ showed campaign state `completed`, candidate `23242526272829`, zero active
 workers, a historical peak of two, two redacted contributors, exact coverage,
 and append-only events for reconciliation, completion and disclosure. Campaign
 A therefore passed the production deployment and release-gate rehearsal.
+
+## Executor diagnostics and Campaign B rehearsal
+
+Commit `62a6061` added server-issued positive and negative backend diagnostics,
+immutable per-configuration diagnostic evidence, an operator inspection command,
+and client revision `071eeaa` through the pinned submodule. GitHub Actions run
+`49057780909` passed lint, formatting, dependency audit, migration, migration-
+drift, test and container-build gates. It published and automatically deployed
+immutable image
+`sha256:8f7d46c26ca9db075138b0a6a31ad5d9214e791bd27c24980b37116fc9896821`.
+The deployment applied migration `d2c78bd31e64`; public readiness subsequently
+returned `200`.
+
+Before interactive administration, the Droplet's live Ed25519 host key was
+fetched into an ignored scratch file and its fingerprint was recomputed as
+`SHA256:Y8L/JesCvzmv35TzAvnJAx45AEKaeT+31IRshNArEhs`, exactly matching the key
+confirmed during bootstrap. All SSH commands retained strict host-key checking.
+
+The bounded `staging-b` test campaign was created with campaign UUID
+`bdb12275-fc96-45ca-8d21-d3d7a6eb1f7e`, target `d79f844a0369d048`, sequential
+groups `5090331686` through `5090331689` inclusive, and one-second requested
+work units. The first creation command used a display name containing spaces;
+SSH's remote command parsing removed the intended grouping and Flask rejected
+the command before changing state. The successful retry used the shell-safe
+display name `Campaign-B-diagnostic-gate-rehearsal`. The campaign was then
+activated through `admin.sh`.
+
+Trusted executor `f260d7df-7e07-4357-b111-7c4d5d294e4a` reused its durable
+Campaign A identity. Registering client version `0.2.0` advanced its
+configuration generation from zero to one and cleared its old benchmark. It
+reported a new measured rate of 137,205 candidates per second, passed
+`known-positive-v1` with exact candidate `23242526272829`, passed
+`known-negative-v1` with `not_found`, and only then received campaign work. Its
+first 456,533-candidate work unit found the known key; the server independently
+verified candidate report `3658f499-bffe-41b0-8ebc-d386b53e04b1` and accepted
+the trusted completion as authoritative coverage.
+
+The remote fault simulator was invoked with the exact active campaign UUID. Its
+new untrusted executor first passed the randomly issued negative diagnostic,
+then falsely reported `not_found` for the positive diagnostic. The server stored
+that result as failed and did not issue campaign work. Before disclosure, the
+dashboard showed the real contributor and `yes (withheld)` but did not contain
+the diagnostic-only node UUID or candidate bytes.
+
+The verified report was used in separate `campaign-complete` and
+`candidate-disclose` administrator operations. Final state was `completed`,
+with 456,533 validated of 1,826,132 bounded candidates: the expected 25% because
+the known key was found in the first work unit and the administrator then ended
+the test. The dashboard showed the disclosed test key, zero active workers, a
+peak of one, and one redacted contributor. `diagnostic-result-list` retained the
+trusted positive and negative passes plus the simulator's negative pass and
+positive failure. Public readiness remained healthy.

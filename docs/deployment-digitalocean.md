@@ -174,6 +174,7 @@ cd /srv/keysearcher
 ./deploy/admin.sh campaign-list
 ./deploy/admin.sh campaign-status CAMPAIGN_SLUG
 ./deploy/admin.sh executor-list
+./deploy/admin.sh diagnostic-result-list --executor EXECUTOR_UUID
 ./deploy/admin.sh candidate-list --campaign CAMPAIGN_SLUG --all-reports
 ./deploy/admin.sh administrative-event-list
 ```
