@@ -13,7 +13,7 @@ import uuid
 
 import click
 from flask import Flask
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from keysearcher_dash.database import database
 from keysearcher_dash.models import (
@@ -326,6 +326,50 @@ def init_commands(app: Flask) -> None:
 
         campaign = _transition_campaign(slug, {"active"}, "paused", "campaign_paused")
         click.echo(f"paused {campaign.id}")
+
+    @app.cli.command("campaign-reconcile-coverage")
+    @click.argument("slug")
+    def campaign_reconcile_coverage(slug: str) -> None:
+        """Repair the aggregate coverage counter from validated work units.
+
+        This is a recovery operation for derived state, not an ordinary campaign
+        transition. Requiring allocation to be stopped makes the operator's
+        intent explicit; the campaign row lock also serializes late completion
+        processing while the authoritative total is calculated and committed.
+        """
+
+        campaign = _locked_campaign(slug)
+        if campaign.state == "active":
+            raise click.ClickException("pause the campaign before reconciliation")
+        authoritative_total, validated_work_units = database.session.execute(
+            select(
+                func.coalesce(func.sum(WorkUnit.candidate_count), 0),
+                func.count(WorkUnit.id),
+            ).where(
+                WorkUnit.campaign_id == campaign.id,
+                WorkUnit.validated_at.is_not(None),
+            )
+        ).one()
+        authoritative_total = int(authoritative_total)
+        if campaign.validated_candidates == authoritative_total:
+            click.echo(f"coverage already consistent: {authoritative_total}")
+            return
+
+        previous_total = campaign.validated_candidates
+        campaign.validated_candidates = authoritative_total
+        _record_administrative_event(
+            "campaign_coverage_reconciled",
+            campaign.id,
+            {
+                "previous_validated_candidates": previous_total,
+                "new_validated_candidates": authoritative_total,
+                "validated_work_units": validated_work_units,
+            },
+        )
+        database.session.commit()
+        click.echo(
+            f"reconciled {campaign.id}: {previous_total} -> {authoritative_total}"
+        )
 
     @app.cli.command("campaign-resume")
     @click.argument("slug")

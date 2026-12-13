@@ -406,8 +406,9 @@ class AdministrativeEvent(Base):
         CheckConstraint(
             "event_type IN ('campaign_created', 'campaign_activated', "
             "'campaign_paused', 'campaign_resumed', 'campaign_cancelled', "
-            "'campaign_completed', 'candidate_disclosed', 'executor_trusted', "
-            "'executor_untrusted', 'node_revoked')",
+            "'campaign_completed', 'campaign_coverage_reconciled', "
+            "'candidate_disclosed', 'executor_trusted', 'executor_untrusted', "
+            "'node_revoked')",
             name="administrative_event_type_valid",
         ),
     )

@@ -113,6 +113,13 @@ def _complete_not_found(client, identity, assignment):
     )
 
 
+def _complete_one_not_found(app, identity, assignment):
+    """Submit one completion from an isolated client/session for race tests."""
+
+    with app.test_client() as client:
+        return _complete_not_found(client, identity, assignment)
+
+
 def test_benchmark_rejects_rate_larger_than_keyspace(postgres_app) -> None:
     client = postgres_app.test_client()
     node_id, executor_id, auth = _registered_executor(client)
@@ -423,6 +430,33 @@ def test_concurrent_work_requests_allocate_disjoint_intervals(postgres_app) -> N
         repeated.json["assignment"]["assignment_id"]
         == responses[0].json["assignment"]["assignment_id"]
     )
+
+    assignments = [response.json["assignment"] for response in responses]
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        completion_futures = [
+            executor.submit(
+                _complete_one_not_found,
+                postgres_app,
+                identity,
+                assignment,
+            )
+            for identity, assignment in zip(
+                (first_identity, second_identity), assignments, strict=True
+            )
+        ]
+        completions = [future.result() for future in completion_futures]
+
+    assert [response.status_code for response in completions] == [201, 201]
+    assert all(response.json["accepted"] for response in completions)
+    expected_validated_candidates = sum(
+        assignment["candidate_count"] for assignment in assignments
+    )
+    with postgres_app.app_context():
+        campaign = database.session.scalar(
+            select(Campaign).where(Campaign.slug == "concurrent-allocation")
+        )
+        assert campaign is not None
+        assert campaign.validated_candidates == expected_validated_candidates
 
 
 def test_expired_work_is_reassigned_and_late_results_count_once(postgres_app) -> None:

@@ -175,6 +175,7 @@ Security-sensitive CLI operations are explicit and audited:
 uv run flask --app keysearcher_dash campaign-list
 uv run flask --app keysearcher_dash campaign-status CAMPAIGN_SLUG
 uv run flask --app keysearcher_dash campaign-pause CAMPAIGN_SLUG
+uv run flask --app keysearcher_dash campaign-reconcile-coverage CAMPAIGN_SLUG
 uv run flask --app keysearcher_dash campaign-resume CAMPAIGN_SLUG
 uv run flask --app keysearcher_dash campaign-cancel CAMPAIGN_SLUG
 uv run flask --app keysearcher_dash node-list

@@ -448,8 +448,16 @@ def evaluate_completion(
     """
 
     campaign_id = result.assignment.work_unit.campaign_id
+    # The worker API eagerly loads the campaign and work unit while checking
+    # assignment ownership. If this transaction then waits for another
+    # completion, those objects predate the row locks. Force SQLAlchemy to
+    # replace their identity-map state with the values committed by the lock
+    # holder before deriving either validation state or aggregate coverage.
     campaign = session.scalar(
-        select(Campaign).where(Campaign.id == campaign_id).with_for_update()
+        select(Campaign)
+        .where(Campaign.id == campaign_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if campaign is None:
         raise RuntimeError("completion campaign disappeared during validation")
@@ -457,6 +465,7 @@ def evaluate_completion(
         select(WorkUnit)
         .where(WorkUnit.id == result.assignment.work_unit_id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if work_unit is None:
         raise RuntimeError("completion work unit disappeared during validation")

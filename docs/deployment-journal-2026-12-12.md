@@ -276,3 +276,26 @@ seconds. Production recorded immutable digest
 An independent post-deployment check returned readiness `200`, TLS/Host
 mismatch rejection `421`, and an active backup timer. Automatic deployment from
 `master` is therefore enabled and proven.
+
+## Campaign A production rehearsal
+
+The bounded `staging-a` test campaign was created and activated through the
+production administrator CLI. Its range covers 256 fibres beginning at group
+`5090331686`, and its known target is `d79f844a0369d048`. Two independent CPU
+worker identities were registered through the public API and then explicitly
+trusted through the CLI. Both workers completed one concurrently allocated work
+unit. Peak active workers reached two, the second worker reported candidate
+`23242526272829`, and the server independently marked report
+`3acc5e12-df91-47a9-b699-a13a2bb0435c` as verified and withheld. The public
+dashboard showed no candidate bytes and redacted both contributing node IDs.
+
+The validation event log recorded both work units as `trusted_accepted`, but
+the campaign aggregate recorded only 456,533 of 913,066 validated candidates.
+The campaign was immediately paused; the candidate remains withheld and the
+campaign has not been administratively completed. A local PostgreSQL regression
+reproduced the defect: the completion request eagerly loaded the campaign before
+taking its row lock, then reused that stale SQLAlchemy identity-map object after
+waiting for the other transaction. The pending repair force-refreshes locked
+campaign and work-unit rows before changing coverage. An audited
+`campaign-reconcile-coverage` command will repair this campaign from its
+validated work-unit records after the fixed release is deployed.

@@ -6,12 +6,19 @@ changes, credential-free inspection output and append-only administrative events
 """
 
 import datetime as dt
+import json
 import uuid
 
 from sqlalchemy import select
 
 from keysearcher_dash.database import database
-from keysearcher_dash.models import AdministrativeEvent, Executor, Node
+from keysearcher_dash.models import (
+    AdministrativeEvent,
+    Campaign,
+    Executor,
+    Node,
+    WorkUnit,
+)
 
 
 def _create_campaign(runner, slug: str = "admin-test") -> None:
@@ -76,6 +83,81 @@ def test_campaign_lifecycle_is_inspectable_and_audited(postgres_app) -> None:
     }
     for event_type, expected_count in expected_event_counts.items():
         assert events.output.count(event_type) == expected_count
+
+
+def test_paused_campaign_coverage_can_be_reconciled_and_is_audited(
+    postgres_app,
+) -> None:
+    runner = postgres_app.test_cli_runner()
+    _create_campaign(runner, "coverage-repair")
+    activation = runner.invoke(args=["campaign-activate", "coverage-repair"])
+    assert activation.exit_code == 0, activation.output
+
+    active_attempt = runner.invoke(
+        args=["campaign-reconcile-coverage", "coverage-repair"]
+    )
+    assert active_attempt.exit_code == 1
+    assert "pause the campaign before reconciliation" in active_attempt.output
+    paused = runner.invoke(args=["campaign-pause", "coverage-repair"])
+    assert paused.exit_code == 0, paused.output
+
+    now = dt.datetime(2026, 12, 13, tzinfo=dt.UTC)
+    with postgres_app.app_context():
+        campaign = database.session.scalar(
+            select(Campaign).where(Campaign.slug == "coverage-repair")
+        )
+        assert campaign is not None
+        campaign.validated_candidates = 11
+        database.session.add_all(
+            [
+                WorkUnit(
+                    campaign=campaign,
+                    first_group=campaign.first_group,
+                    end_group=campaign.first_group + 1,
+                    candidate_count=11,
+                    generator_version=1,
+                    validated_at=now,
+                    validation_state="validated",
+                ),
+                WorkUnit(
+                    campaign=campaign,
+                    first_group=campaign.first_group + 1,
+                    end_group=campaign.first_group + 2,
+                    candidate_count=22,
+                    generator_version=1,
+                    validated_at=now,
+                    validation_state="validated",
+                ),
+            ]
+        )
+        database.session.commit()
+
+    repaired = runner.invoke(args=["campaign-reconcile-coverage", "coverage-repair"])
+    assert repaired.exit_code == 0, repaired.output
+    assert ": 11 -> 33" in repaired.output
+    repeated = runner.invoke(args=["campaign-reconcile-coverage", "coverage-repair"])
+    assert repeated.exit_code == 0, repeated.output
+    assert "coverage already consistent: 33" in repeated.output
+
+    with postgres_app.app_context():
+        campaign = database.session.scalar(
+            select(Campaign).where(Campaign.slug == "coverage-repair")
+        )
+        assert campaign is not None
+        assert campaign.validated_candidates == 33
+        events = list(
+            database.session.scalars(
+                select(AdministrativeEvent).where(
+                    AdministrativeEvent.event_type == "campaign_coverage_reconciled"
+                )
+            )
+        )
+        assert len(events) == 1
+        assert json.loads(events[0].detail) == {
+            "new_validated_candidates": 33,
+            "previous_validated_candidates": 11,
+            "validated_work_units": 2,
+        }
 
 
 def test_node_and_executor_inspection_omits_credentials_and_trust_is_retry_safe(

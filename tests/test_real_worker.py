@@ -325,6 +325,14 @@ def test_staging_campaign_a_two_trusted_workers(postgres_app, tmp_path: Path) ->
         assert status.exit_code == 0, status.output
         assert "state: active" in status.output
         assert "peak_active_workers: 2" in status.output
+        status_values = dict(
+            line.split(": ", 1) for line in status.output.splitlines() if ": " in line
+        )
+        assert int(status_values["allocated_candidates"]) > 0
+        assert (
+            status_values["validated_candidates"]
+            == status_values["allocated_candidates"]
+        )
 
         completion = runner.invoke(
             args=["campaign-complete", campaign_slug, candidate_report_id]
