@@ -36,6 +36,10 @@ class Campaign(Base):
     __table_args__ = (
         CheckConstraint("kind IN ('test', 'recovery')", name="campaign_kind_valid"),
         CheckConstraint(
+            "NOT qualification_pool OR kind = 'test'",
+            name="campaign_qualification_pool_test_only",
+        ),
+        CheckConstraint(
             "state IN ('draft', 'active', 'paused', 'completed', 'cancelled')",
             name="campaign_state_valid",
         ),
@@ -64,6 +68,7 @@ class Campaign(Base):
     slug: Mapped[str] = mapped_column(String(64), unique=True)
     display_name: Mapped[str] = mapped_column(String(160))
     kind: Mapped[str] = mapped_column(String(16))
+    qualification_pool: Mapped[bool] = mapped_column(default=False)
     target: Mapped[bytes] = mapped_column(LargeBinary(8))
     first_group: Mapped[int] = mapped_column(BigInteger)
     end_group: Mapped[int] = mapped_column(BigInteger)
@@ -302,7 +307,7 @@ class CompletionResult(Base):
 
 
 class ReputationProfile(Base):
-    """Validation history for one node, backend kind and worker version."""
+    """Validation history for one node and its claimed backend/build labels."""
 
     __tablename__ = "reputation_profile"
     __table_args__ = (

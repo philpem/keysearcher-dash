@@ -570,15 +570,16 @@ def test_qualification_and_trusted_audit_are_indistinguishable_on_wire(
 ) -> None:
     postgres_app.config["AUDIT_RANDOM_PROVIDER"] = ConstantRandom(0.0)
     runner = postgres_app.test_cli_runner()
-    creation = runner.invoke(
+    pool_creation = runner.invoke(
         args=[
             "campaign-create",
             "--slug",
-            "qualification",
+            "qualification-pool",
             "--name",
-            "Qualification policy",
+            "Reusable qualification pool",
             "--kind",
             "test",
+            "--qualification-pool",
             "--target",
             "ffffffffffffffff",
             "--first-group",
@@ -589,9 +590,9 @@ def test_qualification_and_trusted_audit_are_indistinguishable_on_wire(
             "1",
         ]
     )
-    assert creation.exit_code == 0, creation.output
-    activation = runner.invoke(args=["campaign-activate", "qualification"])
-    assert activation.exit_code == 0, activation.output
+    assert pool_creation.exit_code == 0, pool_creation.output
+    pool_activation = runner.invoke(args=["campaign-activate", "qualification-pool"])
+    assert pool_activation.exit_code == 0, pool_activation.output
 
     with postgres_app.test_client() as client:
         trusted = _registered_executor(client)
@@ -599,14 +600,45 @@ def test_qualification_and_trusted_audit_are_indistinguishable_on_wire(
         assert trusted_mark.exit_code == 0, trusted_mark.output
 
         canonical_work_ids: set[str] = set()
+        pool_campaign_id = None
         for _index in range(3):
             work = _request_one_work(postgres_app, trusted)
             assert work.status_code == 201
             assignment = work.json["assignment"]
+            pool_campaign_id = pool_campaign_id or assignment["campaign_id"]
+            assert assignment["campaign_id"] == pool_campaign_id
             canonical_work_ids.add(assignment["work_unit_id"])
             completed = _complete_not_found(client, trusted, assignment)
             assert completed.status_code == 201
             assert completed.json["accepted"] is True
+
+        pool_pause = runner.invoke(args=["campaign-pause", "qualification-pool"])
+        assert pool_pause.exit_code == 0, pool_pause.output
+        # A parked health-check pool is operational scaffolding, not the public
+        # project status when no ordinary campaign is active.
+        assert client.get("/").status_code == 404
+        recovery_creation = runner.invoke(
+            args=[
+                "campaign-create",
+                "--slug",
+                "qualification",
+                "--name",
+                "Qualification policy",
+                "--kind",
+                "test",
+                "--target",
+                "eeeeeeeeeeeeeeee",
+                "--first-group",
+                str(KNOWN_GROUP + 200),
+                "--end-group",
+                str(KNOWN_GROUP + 206),
+                "--work-seconds",
+                "1",
+            ]
+        )
+        assert recovery_creation.exit_code == 0, recovery_creation.output
+        recovery_activation = runner.invoke(args=["campaign-activate", "qualification"])
+        assert recovery_activation.exit_code == 0, recovery_activation.output
 
         contributor = _registered_executor(client)
         qualification_work_ids: set[str] = set()
@@ -615,6 +647,8 @@ def test_qualification_and_trusted_audit_are_indistinguishable_on_wire(
             assert work.status_code == 201
             assignment = work.json["assignment"]
             assert "purpose" not in assignment
+            assert assignment["campaign_id"] == pool_campaign_id
+            assert assignment["target"] == "ffffffffffffffff"
             qualification_work_ids.add(assignment["work_unit_id"])
             completed = _complete_not_found(client, contributor, assignment)
             assert completed.status_code == 201
@@ -624,6 +658,8 @@ def test_qualification_and_trusted_audit_are_indistinguishable_on_wire(
         primary = _request_one_work(postgres_app, contributor)
         assert primary.status_code == 201
         primary_assignment = primary.json["assignment"]
+        assert primary_assignment["campaign_id"] != pool_campaign_id
+        assert primary_assignment["target"] == "eeeeeeeeeeeeeeee"
         pending = _complete_not_found(client, contributor, primary_assignment)
         assert pending.status_code == 201
         assert pending.json["accepted"] is False

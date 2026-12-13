@@ -357,6 +357,9 @@ components:
           type: string
           minLength: 1
           maxLength: 64
+          description: >-
+            Worker-supplied build label used for diagnostics and reputation
+            partitioning. It is not authenticated binary provenance.
     Executor:
       type: object
       additionalProperties: false
@@ -372,6 +375,8 @@ components:
           type: string
           minLength: 1
           maxLength: 64
+          description: >-
+            Worker-supplied build label; not authenticated binary provenance.
         trusted:
           type: boolean
     Benchmark:
