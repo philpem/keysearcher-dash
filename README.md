@@ -156,19 +156,11 @@ next assignment. Short qualification and test jobs do not affect the estimate.
 ## Integrity policy
 
 Trusted project-controlled executors create authoritative results immediately.
-Contributor reputation is scoped to the node, backend kind and worker's claimed
-version; changing that label starts a separate probation profile. The version is
-untrusted provenance for diagnosing honest upgrades and faulty builds, not proof
-that a worker runs an official binary.
-
-A contributor must match three previously validated work units before receiving
-primary work. Operators can create a test campaign with `--qualification-pool`,
-seed positive and negative work with trusted workers, then pause it. Probationary
-workers draw reusable health checks from paused qualification pools before work
-from the active recovery campaign. Pool coverage and targets remain separate
-from recovery accounting. These qualification and later audit assignments have
-the same API shape as ordinary work, although a different pool target is
-detectable by a deliberately adaptive client.
+Contributor reputation is scoped to the node, backend kind and worker version;
+changing a claimed build starts a separate probation profile. A contributor must
+match three previously validated work units before receiving primary work. These
+qualification and later audit assignments have the same API payload as ordinary
+work.
 
 A candidate accepted by the server's reference verifier immediately prioritizes
 its containing WU for a project-controlled rerun, even while the contributor is

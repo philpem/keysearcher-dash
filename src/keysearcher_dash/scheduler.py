@@ -8,7 +8,7 @@ or allocated-candidate counters a second time.
 
 import datetime as dt
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from keysearcher_dash.integrity import needs_qualification, reputation_profile
@@ -69,24 +69,12 @@ def _replacement_work_unit(
 def _qualification_work_unit(
     session: Session, campaign: Campaign, executor: Executor
 ) -> WorkUnit | None:
-    """Select canonical health-check work not attempted by this build.
-
-    Paused or completed qualification-pool campaigns take precedence over the
-    active campaign. Their target and ranges may be deliberately nonstandard,
-    and their already-validated coverage remains isolated from recovery totals.
-    """
+    """Select the smallest canonical WU not attempted by this node."""
 
     return session.scalar(
         select(WorkUnit)
-        .join(Campaign, Campaign.id == WorkUnit.campaign_id)
         .where(
-            or_(
-                WorkUnit.campaign_id == campaign.id,
-                and_(
-                    Campaign.qualification_pool.is_(True),
-                    Campaign.state.in_(["paused", "completed"]),
-                ),
-            ),
+            WorkUnit.campaign_id == campaign.id,
             WorkUnit.validation_state == "validated",
             ~WorkUnit.assignments.any(
                 and_(
@@ -96,11 +84,7 @@ def _qualification_work_unit(
                 )
             ),
         )
-        .order_by(
-            Campaign.qualification_pool.desc(),
-            Campaign.created_at,
-            WorkUnit.created_at,
-        )
+        .order_by(WorkUnit.candidate_count, WorkUnit.created_at)
         .with_for_update()
         .limit(1)
     )

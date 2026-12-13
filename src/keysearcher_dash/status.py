@@ -11,7 +11,7 @@ import uuid
 from dataclasses import dataclass
 
 from flask import Blueprint, Response, current_app, render_template
-from sqlalchemy import distinct, func, or_, select
+from sqlalchemy import distinct, func, select
 
 from keysearcher_dash.database import database
 from keysearcher_dash.models import (
@@ -83,12 +83,6 @@ def campaign_status() -> Response | str:
 
     campaign = database.session.scalar(
         select(Campaign)
-        .where(
-            or_(
-                Campaign.qualification_pool.is_(False),
-                Campaign.state == "active",
-            )
-        )
         .order_by((Campaign.state == "active").desc(), Campaign.created_at.desc())
         .limit(1)
     )

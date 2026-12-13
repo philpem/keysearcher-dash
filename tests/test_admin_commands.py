@@ -54,7 +54,6 @@ def test_campaign_lifecycle_is_inspectable_and_audited(postgres_app) -> None:
     status = runner.invoke(args=["campaign-status", "admin-test"])
     assert status.exit_code == 0, status.output
     assert "target: d79f844a0369d048" in status.output
-    assert "qualification_pool: false" in status.output
     assert "schedule_hash: not-activated" in status.output
 
     for command in ["campaign-activate", "campaign-pause", "campaign-resume"]:
@@ -84,27 +83,6 @@ def test_campaign_lifecycle_is_inspectable_and_audited(postgres_app) -> None:
     }
     for event_type, expected_count in expected_event_counts.items():
         assert events.output.count(event_type) == expected_count
-
-    invalid_pool = runner.invoke(
-        args=[
-            "campaign-create",
-            "--slug",
-            "invalid-pool",
-            "--name",
-            "Invalid recovery pool",
-            "--kind",
-            "recovery",
-            "--qualification-pool",
-            "--target",
-            "d79f844a0369d048",
-            "--first-group",
-            "5090331686",
-            "--end-group",
-            "5090331688",
-        ]
-    )
-    assert invalid_pool.exit_code == 1
-    assert "only test campaigns can be qualification pools" in invalid_pool.output
 
 
 def test_paused_campaign_coverage_can_be_reconciled_and_is_audited(

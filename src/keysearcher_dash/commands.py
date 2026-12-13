@@ -141,11 +141,6 @@ def init_commands(app: Flask) -> None:
     @click.option("--slug", required=True)
     @click.option("--name", "display_name", required=True)
     @click.option("--kind", type=click.Choice(["test", "recovery"]), required=True)
-    @click.option(
-        "--qualification-pool",
-        is_flag=True,
-        help="Retain validated test work as reusable worker health checks.",
-    )
     @click.option("--target", required=True, help="Eight-byte CMD05 target in hex.")
     @click.option("--first-group", type=click.IntRange(min=0), required=True)
     @click.option("--end-group", type=click.IntRange(min=1), required=True)
@@ -169,7 +164,6 @@ def init_commands(app: Flask) -> None:
         slug: str,
         display_name: str,
         kind: str,
-        qualification_pool: bool,
         target: str,
         first_group: int,
         end_group: int,
@@ -182,8 +176,6 @@ def init_commands(app: Flask) -> None:
 
         if first_group >= end_group or end_group > CANONICAL_GROUP_COUNT:
             raise click.ClickException("campaign fibre range is invalid")
-        if qualification_pool and kind != "test":
-            raise click.ClickException("only test campaigns can be qualification pools")
         if database.session.scalar(select(Campaign).where(Campaign.slug == slug)):
             raise click.ClickException(f"campaign slug already exists: {slug}")
         seed = (
@@ -199,7 +191,6 @@ def init_commands(app: Flask) -> None:
             slug=slug,
             display_name=display_name,
             kind=kind,
-            qualification_pool=qualification_pool,
             target=_parse_hex(target, 8, "target"),
             first_group=first_group,
             end_group=end_group,
@@ -215,11 +206,7 @@ def init_commands(app: Flask) -> None:
         _record_administrative_event(
             "campaign_created",
             campaign.id,
-            {
-                "slug": campaign.slug,
-                "kind": campaign.kind,
-                "qualification_pool": campaign.qualification_pool,
-            },
+            {"slug": campaign.slug, "kind": campaign.kind},
         )
         database.session.commit()
         click.echo(
@@ -285,13 +272,12 @@ def init_commands(app: Flask) -> None:
             select(Campaign).order_by(Campaign.created_at, Campaign.id)
         ).all()
         click.echo(
-            "slug\tstate\tkind\tqualification_pool\tallocated_candidates\t"
-            "validated_candidates\tpeak_active_workers"
+            "slug\tstate\tkind\tallocated_candidates\tvalidated_candidates\t"
+            "peak_active_workers"
         )
         for campaign in campaigns:
             click.echo(
                 f"{campaign.slug}\t{campaign.state}\t{campaign.kind}\t"
-                f"{str(campaign.qualification_pool).lower()}\t"
                 f"{campaign.allocated_candidates}\t"
                 f"{campaign.validated_candidates}\t{campaign.peak_active_workers}"
             )
@@ -311,7 +297,6 @@ def init_commands(app: Flask) -> None:
             "slug": campaign.slug,
             "name": campaign.display_name,
             "kind": campaign.kind,
-            "qualification_pool": str(campaign.qualification_pool).lower(),
             "state": campaign.state,
             "target": campaign.target.hex(),
             "first_group": campaign.first_group,
