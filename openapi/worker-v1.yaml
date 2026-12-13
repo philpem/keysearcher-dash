@@ -402,7 +402,7 @@ components:
       properties:
         backend_kind:
           type: string
-          enum: [cpu, cuda, fpga]
+          enum: [cpu, cuda, fpga, hip, sycl]
         worker_version:
           type: string
           minLength: 1
@@ -447,7 +447,7 @@ components:
           format: uuid
         backend_kind:
           type: string
-          enum: [cpu, cuda, fpga]
+          enum: [cpu, cuda, fpga, hip, sycl]
         worker_version:
           type: string
           minLength: 1

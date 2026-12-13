@@ -10,8 +10,10 @@ import datetime as dt
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
 from sqlalchemy import func, select
 
+from keysearcher_dash.backend_kinds import OPTIONAL_GPU_BACKEND_KINDS
 from keysearcher_dash.database import database
 from keysearcher_dash.integrity import reputation_profile
 from keysearcher_dash.models import (
@@ -201,6 +203,56 @@ def test_legacy_registration_is_retained_for_rolling_upgrade(postgres_app) -> No
     assert executor.status_code == 201
     assert executor.json["backend_version"] == "legacy-worker"
     assert executor.json["configuration_fingerprint"] == "legacy"
+
+
+@pytest.mark.parametrize("backend_kind", OPTIONAL_GPU_BACKEND_KINDS)
+def test_extended_gpu_backend_registration(postgres_app, backend_kind: str) -> None:
+    """Persist each optional GPU provider kind through the public API."""
+
+    with postgres_app.test_client() as client:
+        node_id, credential, auth = _identity()
+        registration = client.post(
+            "/api/worker/v1/nodes",
+            json={"node_id": node_id, "credential": credential},
+            headers=_idempotency({}),
+        )
+        assert registration.status_code == 201
+        executor = client.put(
+            f"/api/worker/v1/nodes/{node_id}/executors/{uuid.uuid4()}",
+            json={
+                "backend_kind": backend_kind,
+                "worker_version": "provider-registration-test",
+                "backend_version": f"{backend_kind}-test-v1",
+                "configuration_fingerprint": f"{backend_kind}-test-device",
+            },
+            headers=_idempotency(auth),
+        )
+
+    assert executor.status_code == 201
+    assert executor.json["backend_kind"] == backend_kind
+
+
+@pytest.mark.parametrize("backend_kind", ["unknown", ["cpu"]])
+def test_invalid_backend_kind_is_rejected(postgres_app, backend_kind: object) -> None:
+    """Reject unknown names and non-string JSON at the public boundary."""
+
+    with postgres_app.test_client() as client:
+        node_id, credential, auth = _identity()
+        registration = client.post(
+            "/api/worker/v1/nodes",
+            json={"node_id": node_id, "credential": credential},
+            headers=_idempotency({}),
+        )
+        assert registration.status_code == 201
+        executor = client.put(
+            f"/api/worker/v1/nodes/{node_id}/executors/{uuid.uuid4()}",
+            json={**_executor_registration(), "backend_kind": backend_kind},
+            headers=_idempotency(auth),
+        )
+
+    assert executor.status_code == 422
+    assert executor.json["code"] == "invalid_request"
+    assert "cpu, cuda, fpga, hip, sycl" in executor.json["detail"]
 
 
 def test_benchmark_rejects_rate_larger_than_keyspace(postgres_app) -> None:

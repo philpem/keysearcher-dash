@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 
+from keysearcher_dash.backend_kinds import BACKEND_KIND_LABEL, BACKEND_KIND_SET
 from keysearcher_dash.database import database
 from keysearcher_dash.diagnostics import DIAGNOSTIC_BY_ID, DIAGNOSTIC_VECTORS
 from keysearcher_dash.integrity import evaluate_completion
@@ -326,8 +327,8 @@ def register_executor(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
         # they later upgrade and report the complete identity.
         backend_version = body.get("backend_version", worker_version)
         configuration_fingerprint = body.get("configuration_fingerprint", "legacy")
-        if backend_kind not in {"cpu", "cuda", "fpga"}:
-            raise ValueError("backend_kind must be cpu, cuda, or fpga")
+        if not isinstance(backend_kind, str) or backend_kind not in BACKEND_KIND_SET:
+            raise ValueError(f"backend_kind must be one of: {BACKEND_KIND_LABEL}")
         if not isinstance(worker_version, str) or not 1 <= len(worker_version) <= 64:
             raise ValueError("worker_version must contain 1 to 64 characters")
         if not isinstance(backend_version, str) or not re.fullmatch(
