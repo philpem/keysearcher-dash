@@ -411,3 +411,38 @@ not attributed to a confirmed software or protocol defect. Retaining both
 results demonstrates the intended diagnostic behaviour: a failed executor
 generation remains blocked, while a separately registered executor must pass
 its own diagnostics before it can proceed.
+
+Client master CI run `49131276106` passed Linux, Windows, sanitizer and pinned
+release-package jobs for merge commit `8e5d3c7`. The published
+`keysearcher-linux-x86_64` checksum is
+`71b06e284857f1cdd5dda4295709f2774a76cb1a16c2de49481012e76a9f155d`.
+Its software bill of materials reports version `0.8.0`, and its dynamic
+dependencies are limited to glibc and the x86-64 ELF interpreter. Dashboard
+master CI run `49131879831` passed its test, publish and deployment jobs for
+commit `2cb1a7f`. Production recorded immutable image digest
+`sha256:ef562ff11eb7d4b01c8fb98f6b126563d435016f7e9624e8baa6e1b162882ded`;
+all three containers were healthy and public readiness returned `200` with
+`{"status":"ok"}` after deployment.
+
+## Campaign C physical FPGA rehearsal
+
+The bounded `staging-c-fpga` test campaign was created with campaign UUID
+`a0a1e752-beef-439a-b690-dc0026d262e5`, target `d79f844a0369d048` and the
+single canonical fibre `[5090331686, 5090331687)`. Qualified executor
+`b2e477b7-b83e-4610-8a30-a8841e66e871` was explicitly trusted as the
+project-controlled FPGA before campaign activation. Its production benchmark
+measured 4,987,050 candidates per second.
+
+The FPGA completed the 456,533-candidate work unit, after which the host SSE2
+recovery found and reported candidate `23242526272829`. The server independently
+verified candidate report `c566bc47-c52a-41e9-8571-ee35f944b396` and recorded
+the completion as `trusted_accepted`. Campaign coverage reached exactly 456,533
+allocated and validated candidates, with a peak of one active worker.
+
+Separate administrator operations completed the campaign with that report and
+then disclosed the known test key. The public dashboard showed the campaign as
+completed, displayed `23242526272829`, and identified its only contributor as
+the redacted node `3f6aa798…0860`. Campaign C therefore passed the complete
+physical FPGA path: allocation, accelerated fibre search, independent host
+recovery, candidate submission, authoritative validation, campaign completion
+and controlled disclosure.

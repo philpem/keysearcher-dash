@@ -294,7 +294,9 @@ Completed milestones are:
    456,533-candidate qualification fibre. Aggregate CPU admission excludes that
    host from ordinary CPU work while retaining CPU verification for FPGA
    matches. Server-issued positive and negative diagnostics both passed through
-   the production API.
+   the production API. A bounded production test campaign then exercised work
+   allocation, FPGA search, host exact-key recovery, candidate submission,
+   trusted validation, campaign completion and disclosure.
 
 The next implementation order is:
 
