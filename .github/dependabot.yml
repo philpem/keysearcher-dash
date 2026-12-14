@@ -8,6 +8,13 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # The application intentionally supports Python 3.12 only. Continue taking
+    # digest and patch updates without proposing an unqualified runtime change.
+    ignore:
+      - dependency-name: python
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
   - package-ecosystem: github-actions
     directory: /
     schedule:
