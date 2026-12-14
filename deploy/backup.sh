@@ -77,8 +77,19 @@ docker compose --profile maintenance --env-file "$environment_file" \
 
 # Prune the live protocol bookkeeping only after an encrypted off-host snapshot
 # succeeds. The snapshot therefore remains available if retention policy or an
-# operator error removes more live data than expected.
-"$deployment_dir/deploy/admin.sh" protocol-retention-prune
+# operator error removes more live data than expected. During the deployment that
+# first introduces this command, the backup still runs inside the previous image;
+# feature detection preserves that rolling-upgrade boundary. A failed inspection
+# is still fatal; only a healthy older application may omit the command.
+if ! command_list=$("$deployment_dir/deploy/admin.sh" --help); then
+    echo "backup: could not inspect running application commands" >&2
+    exit 1
+fi
+if printf '%s\n' "$command_list" | grep -q '^  protocol-retention-prune '; then
+    "$deployment_dir/deploy/admin.sh" protocol-retention-prune
+else
+    echo "backup: running image has no protocol retention command; skipping prune"
+fi
 
 find "$backup_dir" -type f -name 'keysearcher-*.sql.gz*' \
     -mtime "+$retention_days" -delete
