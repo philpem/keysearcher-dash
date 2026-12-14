@@ -2,15 +2,17 @@
 
 Only aggregate campaign state and nodes with accepted work are shown. Candidate
 bytes, credentials, executor identifiers and nodes that merely registered remain
-private. Current activity is derived from live leases; the scheduler-owned
-campaign aggregate supplies historical peak concurrency.
+private. Contributing nodes disclose backend categories, combined measured rate
+and whether an administrator trusts at least one executor. Current activity is
+derived from live leases; the scheduler-owned campaign aggregate supplies
+historical peak concurrency.
 """
 
 import datetime as dt
 import hashlib
 import hmac
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urlencode
 
 from flask import (
@@ -26,6 +28,7 @@ from flask import (
 from flask.typing import ResponseReturnValue
 from sqlalchemy import func, select
 
+from keysearcher_dash.backend_kinds import BACKEND_KIND_PUBLIC_LABELS, BACKEND_KINDS
 from keysearcher_dash.database import database
 from keysearcher_dash.models import (
     Assignment,
@@ -58,9 +61,57 @@ class ContributorStatus:
     """Public, consent-aware statistics for one contributing node."""
 
     display_name: str
+    backend_labels: tuple[str, ...]
+    combined_measured_rate: int | None
+    has_trusted_executor: bool
     accepted_assignments: int
     accepted_candidates: int
     last_result_at: dt.datetime
+
+
+@dataclass
+class _ContributorAggregate:
+    """Accumulate executor-level query rows into one public node record."""
+
+    node_id: uuid.UUID
+    public_name: str | None
+    backend_kinds: set[str] = field(default_factory=set)
+    measured_rate: int = 0
+    has_measured_rate: bool = False
+    has_trusted_executor: bool = False
+    accepted_assignments: int = 0
+    accepted_candidates: int = 0
+    last_result_at: dt.datetime | None = None
+
+    def add_executor(
+        self,
+        *,
+        backend_kind: str,
+        measured_rate: int | None,
+        trusted: bool,
+        assignment_count: int,
+        candidate_count: int,
+        completed_at: dt.datetime,
+    ) -> None:
+        """Add one contributing executor and its accepted campaign totals."""
+
+        self.backend_kinds.add(backend_kind)
+        if measured_rate is not None:
+            self.measured_rate += measured_rate
+            self.has_measured_rate = True
+        self.has_trusted_executor = self.has_trusted_executor or trusted
+        self.accepted_assignments += assignment_count
+        self.accepted_candidates += candidate_count
+        if self.last_result_at is None or completed_at > self.last_result_at:
+            self.last_result_at = completed_at
+
+
+def _contributor_sort_key(
+    contributor: _ContributorAggregate,
+) -> tuple[int, uuid.UUID]:
+    """Sort the leaderboard by accepted coverage with a stable tie-breaker."""
+
+    return -contributor.accepted_candidates, contributor.node_id
 
 
 def _test_access_authorization(password: str) -> str:
@@ -139,10 +190,15 @@ def _redacted_node_id(node_id: uuid.UUID) -> str:
 
 
 def _contributors(campaign_id: uuid.UUID) -> list[ContributorStatus]:
+    """Return one public row per node, aggregating its contributing executors."""
+
     rows = database.session.execute(
         select(
             Node.id,
             Node.public_name,
+            Executor.backend_kind,
+            Executor.measured_rate,
+            Executor.trusted,
             func.count(CompletionResult.id),
             func.sum(CompletionResult.candidates_tested),
             func.max(Assignment.completed_at),
@@ -155,18 +211,65 @@ def _contributors(campaign_id: uuid.UUID) -> list[ContributorStatus]:
             WorkUnit.campaign_id == campaign_id,
             CompletionResult.accepted.is_(True),
         )
-        .group_by(Node.id, Node.public_name)
-        .order_by(func.sum(CompletionResult.candidates_tested).desc(), Node.id)
+        .group_by(
+            Node.id,
+            Node.public_name,
+            Executor.id,
+            Executor.backend_kind,
+            Executor.measured_rate,
+            Executor.trusted,
+        )
     ).all()
-    contributors = []
+
+    aggregates: dict[uuid.UUID, _ContributorAggregate] = {}
     for row in rows:
-        node_id, public_name, assignment_count, candidate_count, completed_at = row
+        (
+            node_id,
+            public_name,
+            backend_kind,
+            measured_rate,
+            trusted,
+            assignment_count,
+            candidate_count,
+            completed_at,
+        ) = row
+        aggregate = aggregates.setdefault(
+            node_id,
+            _ContributorAggregate(node_id=node_id, public_name=public_name),
+        )
+        aggregate.add_executor(
+            backend_kind=backend_kind,
+            measured_rate=measured_rate,
+            trusted=trusted,
+            assignment_count=assignment_count,
+            candidate_count=candidate_count,
+            completed_at=completed_at,
+        )
+
+    contributors = []
+    for aggregate in sorted(aggregates.values(), key=_contributor_sort_key):
+        # Accepted results always have a completed timestamp. Keep the explicit
+        # check here because the public dataclass promises a concrete datetime.
+        if aggregate.last_result_at is None:
+            raise RuntimeError(
+                f"accepted contributor {aggregate.node_id} has no completion time"
+            )
         contributors.append(
             ContributorStatus(
-                display_name=public_name or _redacted_node_id(node_id),
-                accepted_assignments=assignment_count,
-                accepted_candidates=candidate_count,
-                last_result_at=completed_at,
+                display_name=aggregate.public_name
+                or _redacted_node_id(aggregate.node_id),
+                backend_labels=tuple(
+                    BACKEND_KIND_PUBLIC_LABELS[kind]
+                    for kind in BACKEND_KINDS
+                    if kind in aggregate.backend_kinds
+                ),
+                combined_measured_rate=(
+                    aggregate.measured_rate if aggregate.has_measured_rate else None
+                ),
+                has_trusted_executor=aggregate.has_trusted_executor,
+                accepted_assignments=aggregate.accepted_assignments,
+                accepted_candidates=aggregate.accepted_candidates,
+                last_result_at=aggregate.last_result_at,
             )
         )
     return contributors
@@ -200,6 +303,12 @@ def _human_rate(candidates_per_second: int) -> str:
     return f"{candidates_per_second:,} candidates/s"
 
 
+def _megahash_rate(candidates_per_second: int) -> str:
+    """Format a node's latest measured search rate in millions per second."""
+
+    return f"{candidates_per_second / 1_000_000:.2f} MH/s"
+
+
 def _campaign_overview(campaign: Campaign) -> CampaignOverview:
     """Build the small aggregate shared by every public page header."""
 
@@ -220,6 +329,7 @@ def _page_context(
         "overview": overview,
         "format_count": _format_count,
         "human_rate": _human_rate,
+        "megahash_rate": _megahash_rate,
         "test_preview": test_preview,
     }
 
