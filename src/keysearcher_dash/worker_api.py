@@ -355,6 +355,8 @@ def register_executor(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
                 worker_version=worker_version,
                 backend_version=backend_version,
                 configuration_fingerprint=configuration_fingerprint,
+                configuration_generation=0,
+                trusted=False,
             )
             database.session.add(executor)
             status = 201
@@ -527,10 +529,10 @@ def request_work(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
 
 
 @worker_api.post(
-    "/nodes/<uuid:node_id>/executors/<uuid:executor_id>/diagnostics/<vector_id>"
+    "/nodes/<uuid:node_id>/executors/<uuid:executor_id>/diagnostics/<diagnostic_id>"
 )
 def complete_diagnostic(
-    node_id: uuid.UUID, executor_id: uuid.UUID, vector_id: str
+    node_id: uuid.UUID, executor_id: uuid.UUID, diagnostic_id: str
 ) -> Response:
     """Retain one immutable known-answer result for an executor generation."""
 
@@ -540,7 +542,7 @@ def complete_diagnostic(
     executor = _executor_owned_by(node, executor_id, for_update=True)
     if isinstance(executor, Response):
         return executor
-    vector = DIAGNOSTIC_BY_ID.get(vector_id)
+    vector = DIAGNOSTIC_BY_ID.get(diagnostic_id)
     if vector is None:
         return _problem(404, "diagnostic_not_found", "Diagnostic not found")
     try:
