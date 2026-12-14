@@ -88,7 +88,10 @@ bounded test campaign and disposable test database.
 
 The application exposes `/health/live` for process liveness and `/health/ready`
 for database readiness. Neither endpoint returns configuration or exception
-details.
+details. An optional `/metrics` endpoint provides aggregate campaign progress and
+bounded per-active-node Prometheus metrics. It is disabled unless a dedicated
+bearer token is configured; see the deployment runbook for the external HTTPS
+scrape configuration.
 
 Every response disables caching and carries restrictive content, framing,
 cross-origin, referrer, permission and transport-security policies. The worker

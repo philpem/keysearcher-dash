@@ -88,6 +88,31 @@ def test_worker_scheduling_and_retention_defaults_are_bounded() -> None:
     assert config["MAX_ACTIVE_EXECUTORS_PER_NODE"] == 64
     assert config["IDEMPOTENCY_RETENTION_DAYS"] == 7
     assert config["SECURITY_EVENT_RETENTION_DAYS"] == 90
+    assert config["METRICS_BEARER_TOKEN"] is None
+
+
+def test_metrics_token_must_be_long_when_endpoint_is_enabled() -> None:
+    environment = {
+        "KEYSEARCHER_DATABASE_URL": "sqlite+pysqlite:///:memory:",
+        "KEYSEARCHER_SECRET_KEY": "test-secret",
+        "KEYSEARCHER_NODE_CREDENTIAL_PEPPER": "test-pepper",
+        "KEYSEARCHER_METRICS_BEARER_TOKEN": "too-short",
+    }
+    with pytest.raises(ConfigurationError, match="METRICS_BEARER_TOKEN"):
+        load_config(environment)
+
+
+def test_metrics_token_is_preserved_for_authorization() -> None:
+    token = "metrics-" + "a" * 32
+    config = load_config(
+        {
+            "KEYSEARCHER_DATABASE_URL": "sqlite+pysqlite:///:memory:",
+            "KEYSEARCHER_SECRET_KEY": "test-secret",
+            "KEYSEARCHER_NODE_CREDENTIAL_PEPPER": "test-pepper",
+            "KEYSEARCHER_METRICS_BEARER_TOKEN": token,
+        }
+    )
+    assert config["METRICS_BEARER_TOKEN"] == token
 
 
 def test_worker_scheduling_limits_must_fit_rate_accounting() -> None:

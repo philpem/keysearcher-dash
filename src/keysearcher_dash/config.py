@@ -68,6 +68,24 @@ def _credential_pepper(environment: Mapping[str, str], deployment: str) -> bytes
     return pepper.encode("utf-8")
 
 
+def _metrics_bearer_token(environment: Mapping[str, str]) -> str | None:
+    """Return the optional secret protecting the Prometheus endpoint.
+
+    An absent token disables metrics entirely. When enabled, the minimum length
+    makes online guessing impractical even if an operator uses printable text
+    instead of the recommended randomly generated hexadecimal value.
+    """
+
+    token = environment.get("KEYSEARCHER_METRICS_BEARER_TOKEN", "").strip()
+    if not token:
+        return None
+    if len(token) < 32:
+        raise ConfigurationError(
+            "KEYSEARCHER_METRICS_BEARER_TOKEN must contain at least 32 characters"
+        )
+    return token
+
+
 def _positive_integer(environment: Mapping[str, str], name: str, default: int) -> int:
     """Return one positive integer policy value from the environment."""
 
@@ -131,6 +149,7 @@ def load_config(environment: Mapping[str, str] | None = None) -> dict[str, Any]:
         "DATABASE_URL": _required(values, "KEYSEARCHER_DATABASE_URL"),
         "SECRET_KEY": _secret_key(values, deployment),
         "NODE_CREDENTIAL_PEPPER": _credential_pepper(values, deployment),
+        "METRICS_BEARER_TOKEN": _metrics_bearer_token(values),
         "TRUSTED_HOSTS": _trusted_hosts(values, deployment),
         "MAX_CONTENT_LENGTH": 64 * 1024,
         "TIME_PROVIDER": utc_now,

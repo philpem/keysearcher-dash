@@ -16,6 +16,7 @@ Record these values in the team's secret record before starting:
 | Name | Purpose |
 |---|---|
 | `KEYSEARCHER_DOMAIN` | Public DNS name, for example `search.example.org` |
+| `KEYSEARCHER_METRICS_BEARER_TOKEN` | Optional dedicated random token for Prometheus scrapes |
 | `DROPLET_IPV4` | Static public address assigned by DigitalOcean |
 | `OPERATOR_PUBLIC_KEY_FILE` | Existing human administrator SSH public-key file |
 | `DEPLOY_PUBLIC_KEY` | Dedicated Ed25519 public key used by GitHub Actions |
@@ -144,6 +145,59 @@ them shorter assignments, so raise it only when the global active-executor produ
 still fits the validated rate-accounting bound. Daily backup maintenance applies
 the configured idempotency and security-event retention after a successful
 off-host snapshot.
+
+### Prometheus metrics from an external network
+
+The application exposes Prometheus text metrics at
+`https://KEYSEARCHER_DOMAIN/metrics`. The route is disabled and responds with
+404 until `KEYSEARCHER_METRICS_BEARER_TOKEN` is set. Generate an independent
+token on the Droplet and add it to `/srv/keysearcher/.env`:
+
+```sh
+openssl rand -hex 32
+```
+
+Do not reuse the Flask secret, node credential pepper or a worker credential.
+The next normal deployment recreates the application container with the new
+value. To activate it immediately against the currently deployed image, run:
+
+```sh
+cd /srv/keysearcher
+KEYSEARCHER_IMAGE=$(cat current-image) docker compose \
+  --env-file .env -f compose.production.yaml up --detach --wait app
+```
+
+On `syrys`, store only the 64-character token in a file readable by the
+Prometheus service account, for example
+`/etc/prometheus/keysearcher-metrics.token` with mode `0400`. Add this scrape
+job, substituting the real public DNS name:
+
+```yaml
+scrape_configs:
+  - job_name: keysearcher
+    scheme: https
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/keysearcher-metrics.token
+    static_configs:
+      - targets:
+          - search.example.org
+```
+
+Reload Prometheus and confirm that the `keysearcher` target is up. The request
+travels from the LAN to the Droplet on the existing public TCP 443 service;
+PostgreSQL and the application container remain unexposed. Caddy supplies the
+public certificate and forwards the authenticated request to the application.
+
+The scrape includes validated and allocated candidates, progress ratio, current
+and peak rates, active executor and node counts, and per-node metrics for nodes
+with an unexpired lease. Per-node labels contain the node UUID and its optional
+public name. The number of labelled series is therefore bounded by the active
+executor limit. Candidate keys and targets, worker credentials, executor IDs,
+backend fingerprints and diagnostic evidence are excluded. Keep the token out
+of Grafana dashboards, Prometheus labels, issue reports and command output; if it
+is disclosed, replace it on both systems and recreate the application container.
 
 Create a private Backblaze B2 bucket and a standard application key restricted
 to that bucket. Use the S3-compatible API: the application key ID is
