@@ -1,0 +1,139 @@
+"""Node and executor inspection, trust and revocation commands."""
+
+import uuid
+
+import click
+from flask import Flask, current_app
+from flask.cli import with_appcontext
+from sqlalchemy import select
+
+from keysearcher_dash.command_support import (
+    record_administrative_event,
+    terminal_field,
+)
+from keysearcher_dash.database import database
+from keysearcher_dash.models import (
+    Executor,
+    Node,
+)
+
+
+@click.command("executor-trust")
+@click.argument("executor_id", type=click.UUID)
+@with_appcontext
+def executor_trust(executor_id: uuid.UUID) -> None:
+    """Mark one project-controlled executor as authoritative."""
+
+    executor = database.session.get(Executor, executor_id, with_for_update=True)
+    if executor is None:
+        raise click.ClickException(f"executor does not exist: {executor_id}")
+    if executor.trusted:
+        click.echo(f"executor already trusted: {executor.id}")
+        return
+    executor.trusted = True
+    record_administrative_event("executor_trusted", executor.id)
+    database.session.commit()
+    click.echo(f"trusted {executor.id}")
+
+
+@click.command("executor-untrust")
+@click.argument("executor_id", type=click.UUID)
+@with_appcontext
+def executor_untrust(executor_id: uuid.UUID) -> None:
+    """Remove authoritative status from one controlled executor."""
+
+    executor = database.session.get(Executor, executor_id, with_for_update=True)
+    if executor is None:
+        raise click.ClickException(f"executor does not exist: {executor_id}")
+    if not executor.trusted:
+        click.echo(f"executor already untrusted: {executor.id}")
+        return
+    executor.trusted = False
+    record_administrative_event("executor_untrusted", executor.id)
+    database.session.commit()
+    click.echo(f"untrusted {executor.id}")
+
+
+@click.command("node-list")
+@with_appcontext
+def node_list() -> None:
+    """List node identity and contribution state without credentials."""
+
+    nodes = database.session.scalars(
+        select(Node).order_by(Node.registered_at, Node.id)
+    ).all()
+    click.echo(
+        "node_id\tpublic_name\tregistered_at\trevoked_at\tfirst_accepted_result_at"
+    )
+    for node in nodes:
+        accepted_at = (
+            node.first_accepted_result_at.isoformat()
+            if node.first_accepted_result_at
+            else "-"
+        )
+        public_name = terminal_field(node.public_name) if node.public_name else "-"
+        click.echo(
+            f"{node.id}\t{public_name}\t"
+            f"{node.registered_at.isoformat()}\t"
+            f"{node.revoked_at.isoformat() if node.revoked_at else '-'}\t"
+            f"{accepted_at}"
+        )
+
+
+@click.command("executor-list")
+@click.option("--node", "node_id", type=click.UUID)
+@with_appcontext
+def executor_list(node_id: uuid.UUID | None) -> None:
+    """List compute backends and their trust and benchmark state."""
+
+    query = select(Executor).order_by(Executor.registered_at, Executor.id)
+    if node_id is not None:
+        query = query.where(Executor.node_id == node_id)
+    executors = database.session.scalars(query).all()
+    click.echo(
+        "executor_id\tnode_id\tbackend\tworker_version\tbackend_version\t"
+        "configuration_fingerprint\tmeasured_rate\tgeneration\ttrusted\t"
+        "last_seen_at"
+    )
+    for executor in executors:
+        click.echo(
+            f"{executor.id}\t{executor.node_id}\t{executor.backend_kind}\t"
+            f"{terminal_field(executor.worker_version)}\t"
+            f"{terminal_field(executor.backend_version)}\t"
+            f"{terminal_field(executor.configuration_fingerprint)}\t"
+            f"{executor.measured_rate or '-'}\t"
+            f"{executor.configuration_generation}\t"
+            f"{str(executor.trusted).lower()}\t{executor.last_seen_at.isoformat()}"
+        )
+
+
+@click.command("node-revoke")
+@click.argument("node_id", type=click.UUID)
+@with_appcontext
+def node_revoke(node_id: uuid.UUID) -> None:
+    """Revoke one anonymous node credential and record the decision."""
+
+    node = database.session.get(Node, node_id, with_for_update=True)
+    if node is None:
+        raise click.ClickException(f"node does not exist: {node_id}")
+    if node.revoked_at is not None:
+        click.echo(f"node is already revoked: {node_id}")
+        return
+    node.revoked_at = current_app.config["TIME_PROVIDER"]()
+    record_administrative_event("node_revoked", node.id)
+    database.session.commit()
+    click.echo(f"revoked {node.id}")
+
+
+def register_identity_commands(app: Flask) -> None:
+    """Register this administration command group."""
+
+    commands = (
+        executor_trust,
+        executor_untrust,
+        node_list,
+        executor_list,
+        node_revoke,
+    )
+    for command in commands:
+        app.cli.add_command(command)
