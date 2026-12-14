@@ -678,3 +678,66 @@ completed private test campaigns were retained as audit evidence rather than
 deleted. Do not activate the recovery draft until the target bytes are checked
 against independent original evidence and the client outage-recovery release
 gate is resolved.
+
+## Client beta.6 release and final preflight
+
+Client pull request 47 added durable control-plane outage recovery without
+changing the CPU, CUDA or FPGA search algorithms. Pull request 39 updated the
+GitHub Actions dependencies used by the client build. Client revision
+`4213ead4ac746f38b6ca315e5b2686b3d6605a1a` was tagged as
+`v0.8.0-beta.6`. Release workflow `49379491804` built the CPU, FPGA and NVIDIA
+core archive and the compile-tested AMD and Intel MultiGPU AppImage. The
+attached core archive matched the staged workflow artifact byte for byte and
+had SHA-256
+`ea7dfe9ec56f685a5e9f7cd056d683e3fae463654a41f147f8e71cf2be059f31`.
+
+The exact attached archive passed artifact-bound qualification on all core
+backends. CPU qualification exercised SSE2 and AVX2 with one and four threads
+for 946.303 seconds. CUDA completed 711 iterations in 600.001 seconds on the
+RTX 4060. FPGA protocol-v3 build `0002000B` completed 45 iterations in 604.607
+seconds. Every configuration repeatedly recovered a planted candidate from a
+complete 16,777,216-candidate fibre and returned no candidate for the negative
+test. The reports contained no host, user, node, device-path or physical-device
+identifiers. Promotion workflow `49385109012` validated the archive binding and
+complete release policy, attached the aggregate attestation and promoted the
+release.
+
+Dashboard pull request 47 added a public API regression for a candidate
+submitted by the original worker after its lease had expired and the work had
+been reassigned. The test verifies that the late candidate remains accepted and
+server-verified, both matching reports remain traceable, and validated coverage
+is counted once. The full PostgreSQL-backed suite passed with 137 tests, two
+intentional skips and one staging rehearsal deselected. The merged image
+`ghcr.io/philpem/keysearcher-dash@sha256:bd34b158baf9c62d17623c5ab28f901bb5848337ffd96efef63b7f9cdd1cf6e7`
+deployed automatically, and the public readiness endpoint returned HTTP 200.
+
+The production launch checks found healthy application and database containers
+and an active backup timer. Backblaze B2 snapshot `0743ac03` restored
+successfully into the isolated restore database, which contained six campaigns,
+12 nodes, 22 work units, four candidate reports and 22 validation events. The
+24 GiB root filesystem had 11 GiB available. The 1 GiB Droplet had 346 MiB
+available and no swap.
+
+The private `preflight-e-beta6` campaign used target `d79f844a0369d048`,
+canonical interval `[5090331686, 5090331942)`, one-second work targets and
+117,097,750 candidates. Draft inspection confirmed zero allocation, zero
+validation and no schedule hash before activation. Fresh client state created
+new generation-zero CPU, CUDA and FPGA executors. Each executor passed the
+server's positive and negative diagnostics before receiving campaign work. The
+three project-controlled executors were then marked trusted.
+
+The exact promoted client recovered known candidate `23242526272829`, which the
+server independently verified and withheld as candidate report
+`5920d853-9862-46d7-badb-8bfb109f8702`. CPU completed 2,739,198 candidates
+across six work units, CUDA completed 107,967,090 across three, and FPGA
+completed 6,391,462 in one. All ten results were accepted authoritatively with
+no conflicting profile. Allocated and validated coverage both reached exactly
+117,097,750, with three active executors and a peak aggregate rate of
+44,000,816 candidates/s.
+
+One Ctrl-C was sent to each running client after the server reported that no
+work remained. Both clients acknowledged the drain request, printed
+`Shutdown complete.` and exited successfully. The campaign was completed with
+the verified report and remains private. The recovery campaign remains an
+untouched draft with zero allocation and no schedule seed or hash. Independent
+confirmation of its target value is the only remaining activation gate.
