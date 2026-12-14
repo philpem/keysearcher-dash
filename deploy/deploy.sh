@@ -1,13 +1,25 @@
 #!/bin/sh
-# Deploy one immutable application image after backup and schema migration.
+# Activate one immutable application image after a protected deployment or rollback.
 set -eu
 
-if [ "$#" -ne 1 ]; then
-    echo "usage: deploy.sh IMAGE@sha256:DIGEST" >&2
-    exit 2
-fi
-
-image=$1
+operation=deploy
+case "$#" in
+    1)
+        image=$1
+        ;;
+    2)
+        if [ "$1" != "--rollback" ]; then
+            echo "usage: deploy.sh [--rollback] IMAGE@sha256:DIGEST" >&2
+            exit 2
+        fi
+        operation=rollback
+        image=$2
+        ;;
+    *)
+        echo "usage: deploy.sh [--rollback] IMAGE@sha256:DIGEST" >&2
+        exit 2
+        ;;
+esac
 case "$image" in
     ghcr.io/*@sha256:*) ;;
     *)
@@ -63,12 +75,23 @@ docker compose --env-file "$environment_file" -f "$compose_file" pull app
 docker compose --env-file "$environment_file" -f "$compose_file" \
     up --detach --wait database
 if [ -r "$deployment_dir/current-image" ]; then
-    "$deployment_dir/deploy/backup.sh"
+    if [ "$operation" = rollback ]; then
+        "$deployment_dir/deploy/backup.sh" --skip-application-maintenance
+    else
+        "$deployment_dir/deploy/backup.sh"
+    fi
 else
     echo "deploy: first deployment has no existing database backup to create"
 fi
-docker compose --env-file "$environment_file" -f "$compose_file" \
-    run --rm --no-deps app /app/.venv/bin/alembic upgrade head
+if [ "$operation" = rollback ]; then
+    # Production migrations are required to remain backwards compatible for the
+    # rollback window. Running migration code from an older image would make the
+    # database state depend on the image selected for recovery.
+    echo "deploy: rollback leaves the current database schema unchanged"
+else
+    docker compose --env-file "$environment_file" -f "$compose_file" \
+        run --rm --no-deps app /app/.venv/bin/alembic upgrade head
+fi
 docker compose --env-file "$environment_file" -f "$compose_file" \
     up --detach --remove-orphans
 # Compose does not restart a running container when only a bind-mounted file
