@@ -276,13 +276,14 @@ def init_commands(app: Flask) -> None:
         ).all()
         click.echo(
             "slug\tstate\tkind\tallocated_candidates\tvalidated_candidates\t"
-            "peak_active_workers"
+            "peak_active_workers\tpeak_search_rate"
         )
         for campaign in campaigns:
             click.echo(
                 f"{campaign.slug}\t{campaign.state}\t{campaign.kind}\t"
                 f"{campaign.allocated_candidates}\t"
-                f"{campaign.validated_candidates}\t{campaign.peak_active_workers}"
+                f"{campaign.validated_candidates}\t{campaign.peak_active_workers}\t"
+                f"{campaign.peak_search_rate}"
             )
 
     @app.cli.command("campaign-status")
@@ -315,6 +316,7 @@ def init_commands(app: Flask) -> None:
             "allocated_candidates": campaign.allocated_candidates,
             "validated_candidates": campaign.validated_candidates,
             "peak_active_workers": campaign.peak_active_workers,
+            "peak_search_rate": campaign.peak_search_rate,
             "completion_candidate_report_id": (
                 campaign.completion_candidate_report_id or "none"
             ),

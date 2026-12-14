@@ -1,0 +1,39 @@
+<!doctype html>
+{#
+  Shared public-site shell. Bootstrap is served locally and the navigation uses
+  its CSS-only components, preserving the same-origin, script-free browser
+  boundary enforced by the response Content Security Policy.
+#}
+<html lang="en" data-bs-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>{% block title %}CMD05 key search{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap/bootstrap.min.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
+  </head>
+  <body>
+    <nav class="site-nav border-bottom" aria-label="Primary navigation">
+      <div class="container d-flex align-items-center gap-3 py-2">
+        <a class="navbar-brand mb-0 me-auto" href="{{ url_for('status.home') }}">CMD05 key search</a>
+        <div class="nav nav-pills flex-nowrap overflow-x-auto">
+          <a class="nav-link{% if request.endpoint == 'status.home' %} active{% endif %}" href="{{ url_for('status.home') }}"{% if request.endpoint == 'status.home' %} aria-current="page"{% endif %}>Home</a>
+          <a class="nav-link{% if request.endpoint == 'status.join_project' %} active{% endif %}" href="{{ url_for('status.join_project') }}"{% if request.endpoint == 'status.join_project' %} aria-current="page"{% endif %}>Join</a>
+          <a class="nav-link{% if request.endpoint == 'status.campaign_stats' %} active{% endif %}" href="{{ url_for('status.campaign_stats') }}"{% if request.endpoint == 'status.campaign_stats' %} aria-current="page"{% endif %}>Stats</a>
+        </div>
+      </div>
+    </nav>
+
+    {% block header %}{% endblock %}
+    <main class="container py-4 py-lg-5">
+      {% block content %}{% endblock %}
+    </main>
+
+    <footer class="border-top py-4">
+      <div class="container text-secondary">
+        <p class="mb-0">Candidate evidence remains private until an explicit disclosure decision.</p>
+      </div>
+    </footer>
+  </body>
+</html>

@@ -53,6 +53,9 @@ class Campaign(Base):
         CheckConstraint(
             "peak_active_workers >= 0", name="campaign_peak_workers_nonnegative"
         ),
+        CheckConstraint(
+            "peak_search_rate >= 0", name="campaign_peak_search_rate_nonnegative"
+        ),
         Index(
             "uq_campaign_one_active",
             "state",
@@ -84,6 +87,7 @@ class Campaign(Base):
     allocated_candidates: Mapped[int] = mapped_column(BigInteger, default=0)
     validated_candidates: Mapped[int] = mapped_column(BigInteger, default=0)
     peak_active_workers: Mapped[int] = mapped_column(Integer, default=0)
+    peak_search_rate: Mapped[int] = mapped_column(BigInteger, default=0)
     completion_candidate_report_id: Mapped[uuid.UUID | None] = mapped_column(
         # This reference closes a domain-level cycle through work units and
         # assignments. Emit it as a separate constraint so metadata dependency

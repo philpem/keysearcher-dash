@@ -54,11 +54,13 @@ def test_campaign_lifecycle_is_inspectable_and_audited(postgres_app) -> None:
 
     listing = runner.invoke(args=["campaign-list"])
     assert listing.exit_code == 0, listing.output
+    assert "peak_active_workers\tpeak_search_rate" in listing.output
     assert "admin-test\tdraft\ttest" in listing.output
     status = runner.invoke(args=["campaign-status", "admin-test"])
     assert status.exit_code == 0, status.output
     assert "target: d79f844a0369d048" in status.output
     assert "schedule_hash: not-activated" in status.output
+    assert "peak_search_rate: 0" in status.output
 
     for command in ["campaign-activate", "campaign-pause", "campaign-resume"]:
         result = runner.invoke(args=[command, "admin-test"])

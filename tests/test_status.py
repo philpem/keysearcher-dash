@@ -17,16 +17,23 @@ from keysearcher_dash.models import (
     Node,
     WorkUnit,
 )
+from keysearcher_dash.reference import reference_verifier
 from keysearcher_dash.status import _human_rate, _redacted_node_id
 
 NOW = dt.datetime(2026, 12, 14, 12, tzinfo=dt.UTC)
+
+
+def _now() -> dt.datetime:
+    """Return the fixed dashboard-test clock value."""
+
+    return NOW
 
 
 @pytest.fixture
 def status_app(app):
     """Create the complete schema for fast, isolated dashboard query tests."""
 
-    app.config["TIME_PROVIDER"] = lambda: NOW
+    app.config["TIME_PROVIDER"] = _now
     state = app.extensions["keysearcher_database"]
     Base.metadata.create_all(state.engine)
     yield app
@@ -38,7 +45,12 @@ def status_client(status_app):
     return status_app.test_client()
 
 
-def _campaign(*, state: str = "active", validated_candidates: int = 0) -> Campaign:
+def _campaign(
+    *,
+    state: str = "active",
+    validated_candidates: int = 0,
+    peak_search_rate: int = 0,
+) -> Campaign:
     campaign = Campaign(
         slug="dashboard-test",
         display_name="CMD05 recovery",
@@ -51,6 +63,7 @@ def _campaign(*, state: str = "active", validated_candidates: int = 0) -> Campai
         state=state,
         validated_candidates=validated_candidates,
         peak_active_workers=7,
+        peak_search_rate=peak_search_rate,
     )
     database.session.add(campaign)
     database.session.flush()
@@ -135,18 +148,28 @@ def test_rate_formatter_is_compact_but_does_not_own_exact_display() -> None:
 def test_no_campaign_and_empty_campaign_are_complete_pages(
     status_app, status_client
 ) -> None:
-    no_campaign = status_client.get("/")
-    assert no_campaign.status_code == 404
+    home = status_client.get("/")
+    assert home.status_code == 200
+    assert "Searching a recovered cryptographic keyspace" in home.text
+    assert "A public, privacy-conscious view" not in home.text
+    assert 'href="/static/vendor/bootstrap/bootstrap.min.css"' in home.text
+    assert 'href="/static/site.css"' in home.text
+    assert "style-src 'self'" in home.headers["Content-Security-Policy"]
+    bootstrap = status_client.get("/static/vendor/bootstrap/bootstrap.min.css")
+    assert bootstrap.status_code == 200
+    assert b"Bootstrap  v5.3.9" in bootstrap.data
+    assert status_client.get("/static/site.css").status_code == 200
+
+    no_campaign = status_client.get("/stats")
+    assert no_campaign.status_code == 200
     assert "No campaign configured" in no_campaign.text
-    assert 'href="/static/status.css"' in no_campaign.text
-    assert "style-src 'self'" in no_campaign.headers["Content-Security-Policy"]
-    assert status_client.get("/static/status.css").status_code == 200
+    assert status_client.get("/join").status_code == 200
 
     with status_app.app_context():
         _campaign(state="draft")
         database.session.commit()
 
-    empty_campaign = status_client.get("/")
+    empty_campaign = status_client.get("/stats")
     assert empty_campaign.status_code == 200
     assert "0 of" in empty_campaign.text
     assert "No active search work" in empty_campaign.text
@@ -158,7 +181,10 @@ def test_current_rate_uses_each_benchmarked_active_executor_once(
     status_app, status_client
 ) -> None:
     with status_app.app_context():
-        campaign = _campaign(validated_candidates=12_345)
+        campaign = _campaign(
+            validated_candidates=12_345,
+            peak_search_rate=5_000_000,
+        )
         cpu = _executor(backend_kind="cpu", measured_rate=1_200)
         cuda = _executor(backend_kind="cuda", measured_rate=2_000_000)
         unbenchmarked = _executor(backend_kind="hip", measured_rate=None)
@@ -179,19 +205,29 @@ def test_current_rate_uses_each_benchmarked_active_executor_once(
         _assignment(campaign, completed, 5, state="completed")
         assert diagnostic_only.measured_rate == 10_000_000
         database.session.commit()
+        total = reference_verifier.candidate_count(
+            campaign.first_group, campaign.end_group
+        )
 
-    response = status_client.get("/")
+    response = status_client.get("/stats")
     assert response.status_code == 200
     assert "2.00 million candidates/s" in response.text
     assert "2,001,200 candidates/s exact" in response.text
     assert "1.20 thousand candidates/s" in response.text
     assert "2,000,000 exact" in response.text
+    assert "5.00 million candidates/s" in response.text
     assert "CPU" in response.text
     assert "CUDA" in response.text
     assert "FPGA" not in response.text
     assert "HIP" not in response.text
     assert "SYCL" not in response.text
     assert "<strong>3</strong><span>Historical peak: 7</span>" in response.text
+
+    home = status_client.get("/")
+    assert f"{100.0 * campaign.validated_candidates / total:.2f}%" in home.text
+    assert "2.00 million candidates/s" in home.text
+    assert "5.00 million candidates/s" in home.text
+    assert "%.6f" not in home.text
 
 
 def test_active_unbenchmarked_executor_reports_rate_as_unavailable(
@@ -203,7 +239,7 @@ def test_active_unbenchmarked_executor_reports_rate_as_unavailable(
         _assignment(campaign, executor, 0)
         database.session.commit()
 
-    response = status_client.get("/")
+    response = status_client.get("/stats")
     assert "Rate unavailable" in response.text
     assert "Active work has no current benchmark estimate" in response.text
     assert "Estimated rate by backend" not in response.text
@@ -271,7 +307,7 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
         )
         database.session.commit()
 
-    withheld = status_client.get("/")
+    withheld = status_client.get("/stats")
     assert "Verified candidate found" in withheld.text
     assert "Details remain private until the planned disclosure" in withheld.text
     assert withheld_key.hex() not in withheld.text
@@ -295,7 +331,7 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
         )
         database.session.commit()
 
-    disclosed = status_client.get("/")
+    disclosed = status_client.get("/stats")
     assert disclosed_key.hex() in disclosed.text
     assert withheld_key.hex() not in disclosed.text
     assert "Additional verified candidate details remain private" in disclosed.text
@@ -333,7 +369,7 @@ def test_dashboard_query_count_is_independent_of_contributor_count(
     engine = status_app.extensions["keysearcher_database"].engine
     event.listen(engine, "before_cursor_execute", record_statement)
     try:
-        response = status_client.get("/")
+        response = status_client.get("/stats")
     finally:
         event.remove(engine, "before_cursor_execute", record_statement)
 

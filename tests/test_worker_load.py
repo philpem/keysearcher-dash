@@ -91,6 +91,7 @@ def test_hundred_nodes_allocate_disjoint_exact_coverage(postgres_app) -> None:
         assert campaign.allocated_candidates == expected_candidates
         assert campaign.validated_candidates == expected_candidates
         assert 2 <= campaign.peak_active_workers <= NODE_COUNT
+        assert campaign.peak_search_rate == campaign.peak_active_workers
         assert database.session.scalars(select(WorkUnit)).all()
         assignments = database.session.scalars(select(Assignment)).all()
         assert all(assignment.state == "completed" for assignment in assignments)

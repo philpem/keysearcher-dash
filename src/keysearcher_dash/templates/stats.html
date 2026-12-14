@@ -1,0 +1,168 @@
+{% extends "base.html" %}
+
+{% block title %}CMD05 search statistics{% endblock %}
+
+{% block header %}
+<header class="page-header border-bottom">
+  <div class="container py-4 d-flex align-items-end justify-content-between gap-3">
+    <div>
+      <p class="eyebrow mb-1">Campaign status</p>
+      <h1 class="h2 mb-0">Search statistics</h1>
+    </div>
+    {% if overview %}
+    <span class="campaign-state campaign-state-{{ overview.campaign.state }}">{{ overview.campaign.state }}</span>
+    {% endif %}
+  </div>
+</header>
+{% endblock %}
+
+{% block content %}
+{% if overview %}
+{% set campaign = overview.campaign %}
+{% set active_search = overview.active_search %}
+<section class="mb-5" aria-labelledby="progress-heading">
+  <h2 id="progress-heading" class="h3 mb-3">Validated progress</h2>
+  <div class="card">
+    <div class="card-body p-4">
+      <div class="d-flex flex-wrap align-items-baseline justify-content-between gap-2 mb-2">
+        <strong class="fs-4 text-accent">{{ "%.2f"|format(overview.progress_percent) }}%</strong>
+        <span class="text-secondary">{{ format_count(campaign.validated_candidates) }} of {{ format_count(overview.total_candidates) }} candidates validated</span>
+      </div>
+      <progress class="campaign-progress" value="{{ campaign.validated_candidates }}" max="{{ overview.total_candidates }}" aria-label="Validated campaign progress">{{ "%.2f"|format(overview.progress_percent) }}%</progress>
+    </div>
+  </div>
+</section>
+
+<section class="mb-5" aria-labelledby="summary-heading">
+  <h2 id="summary-heading" class="h3 mb-3">Campaign summary</h2>
+  <dl class="row g-3 summary-grid">
+    <div class="col-md-6">
+      <div class="card h-100"><div class="card-body">
+        <dt>Estimated current rate</dt>
+        <dd>
+          {% if active_search.estimated_candidates_per_second %}
+          <strong>{{ human_rate(active_search.estimated_candidates_per_second) }}</strong>
+          <span>{{ format_count(active_search.estimated_candidates_per_second) }} candidates/s exact</span>
+          {% elif active_search.executor_count %}
+          <strong>Rate unavailable</strong>
+          <span>Active work has no current benchmark estimate.</span>
+          {% else %}
+          <strong>No active search work</strong>
+          <span>The current estimated rate is zero.</span>
+          {% endif %}
+        </dd>
+      </div></div>
+    </div>
+    <div class="col-md-6">
+      <div class="card h-100"><div class="card-body">
+        <dt>Highest ever rate</dt>
+        <dd>
+          {% if campaign.peak_search_rate %}
+          <strong>{{ human_rate(campaign.peak_search_rate) }}</strong>
+          <span>{{ format_count(campaign.peak_search_rate) }} candidates/s exact</span>
+          {% else %}
+          <strong>Unavailable</strong>
+          <span>No aggregate rate has been recorded for this campaign.</span>
+          {% endif %}
+        </dd>
+      </div></div>
+    </div>
+    <div class="col-md-4">
+      <div class="card h-100"><div class="card-body">
+        <dt>Active executors</dt>
+        <dd><strong>{{ active_search.executor_count }}</strong><span>Historical peak: {{ campaign.peak_active_workers }}</span></dd>
+      </div></div>
+    </div>
+    <div class="col-md-4">
+      <div class="card h-100"><div class="card-body">
+        <dt>Contributing nodes</dt>
+        <dd><strong>{{ contributors|length }}</strong><span>Shown after accepted work only</span></dd>
+      </div></div>
+    </div>
+    <div class="col-md-4">
+      <div class="card h-100"><div class="card-body">
+        <dt>Candidate status</dt>
+        <dd>
+          {% if disclosed_candidates %}
+          <strong>{{ disclosed_candidates|length }} disclosed</strong>
+          <span>Verified candidate details are listed below.</span>
+          {% elif verified_candidate_count %}
+          <strong>Verified candidate found</strong>
+          <span>Details remain private until the planned disclosure.</span>
+          {% else %}
+          <strong>No verified candidate</strong>
+          <span>The search remains in progress.</span>
+          {% endif %}
+        </dd>
+      </div></div>
+    </div>
+  </dl>
+
+  {% if active_search.backend_rates %}
+  <div class="card mt-3" aria-labelledby="backend-rates-heading">
+    <div class="card-body p-4">
+      <h3 id="backend-rates-heading" class="h5 mb-3">Estimated rate by backend</h3>
+      <dl class="row g-3 mb-0 backend-rates">
+        {% for backend_rate in active_search.backend_rates %}
+        <div class="col-sm-6 col-lg-4">
+          <dt>{{ backend_rate.backend_kind|upper }}</dt>
+          <dd>{{ human_rate(backend_rate.candidates_per_second) }} <span>({{ format_count(backend_rate.candidates_per_second) }} exact)</span></dd>
+        </div>
+        {% endfor %}
+      </dl>
+    </div>
+  </div>
+  {% endif %}
+</section>
+
+{% if disclosed_candidates %}
+<section class="mb-5" aria-labelledby="candidate-heading">
+  <h2 id="candidate-heading" class="h3 mb-3">Disclosed candidates</h2>
+  <ul class="list-inline">
+    {% for candidate in disclosed_candidates %}
+    <li class="list-inline-item"><code class="candidate-code">{{ candidate }}</code></li>
+    {% endfor %}
+  </ul>
+  {% if verified_candidate_count > disclosed_candidates|length %}
+  <p>Additional verified candidate details remain private.</p>
+  {% endif %}
+</section>
+{% endif %}
+
+<section aria-labelledby="contributors-heading">
+  <h2 id="contributors-heading" class="h3 mb-2">Contributors</h2>
+  <p class="text-secondary">Nodes appear after their work has been accepted. Names are optional; otherwise a shortened identifier is shown.</p>
+  {% if contributors %}
+  <div class="table-responsive rounded-3 border" tabindex="0" role="region" aria-label="Contributor statistics">
+    <table class="table table-dark table-hover align-middle mb-0">
+      <thead>
+        <tr>
+          <th scope="col">Node</th>
+          <th scope="col">Accepted assignments</th>
+          <th scope="col">Candidates tested</th>
+          <th scope="col">Last accepted result</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for contributor in contributors %}
+        <tr>
+          <th scope="row">{{ contributor.display_name }}</th>
+          <td>{{ format_count(contributor.accepted_assignments) }}</td>
+          <td>{{ format_count(contributor.accepted_candidates) }}</td>
+          <td><time datetime="{{ contributor.last_result_at.isoformat() }}">{{ contributor.last_result_at.strftime("%Y-%m-%d %H:%M UTC") }}</time></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="card"><div class="card-body text-secondary">No accepted contributions yet.</div></div>
+  {% endif %}
+</section>
+{% else %}
+<section aria-labelledby="empty-campaign-heading">
+  <h2 id="empty-campaign-heading" class="h3">No campaign configured</h2>
+  <p class="text-secondary">Statistics will appear after an administrator creates a campaign.</p>
+</section>
+{% endif %}
+{% endblock %}

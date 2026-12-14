@@ -205,6 +205,8 @@ def _lease_assignment(
     minimum_lease_seconds: int,
     purpose: str,
 ) -> Assignment:
+    """Create one lease and update exact campaign activity peaks."""
+
     rate = executor.measured_rate or 1
     predicted_seconds = max(1, work_unit.candidate_count // rate)
     lease_seconds = max(minimum_lease_seconds, predicted_seconds * 4)
@@ -227,18 +229,31 @@ def _lease_assignment(
     # transaction's assignment and every allocator committed before the lock was
     # acquired.
     session.flush()
-    active_assignments = session.scalar(
-        select(func.count(Assignment.id))
+    active_executor_rates = (
+        select(Assignment.executor_id, Executor.measured_rate)
+        .join(Executor, Executor.id == Assignment.executor_id)
         .join(WorkUnit, WorkUnit.id == Assignment.work_unit_id)
         .where(
             WorkUnit.campaign_id == work_unit.campaign_id,
             Assignment.state == "leased",
         )
+        .distinct()
+        .subquery()
     )
-    # active_assignments already includes the assignment flushed above.
+    active_executor_count, active_search_rate = session.execute(
+        select(
+            func.count(active_executor_rates.c.executor_id),
+            func.coalesce(func.sum(active_executor_rates.c.measured_rate), 0),
+        )
+    ).one()
+    # The projection already includes the assignment flushed above.
     work_unit.campaign.peak_active_workers = max(
         work_unit.campaign.peak_active_workers,
-        active_assignments or 0,
+        active_executor_count,
+    )
+    work_unit.campaign.peak_search_rate = max(
+        work_unit.campaign.peak_search_rate,
+        active_search_rate,
     )
     session.flush()
     return assignment
