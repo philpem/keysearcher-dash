@@ -741,3 +741,58 @@ work remained. Both clients acknowledged the drain request, printed
 the verified report and remains private. The recovery campaign remains an
 untouched draft with zero allocation and no schedule seed or hash. Independent
 confirmation of its target value is the only remaining activation gate.
+
+## Production recovery launch
+
+The target gate was resolved against the SEC firmware disassembly rather than a
+derived runbook or client constant. The Ghidra export contains ROM bytes
+`A0 86 0C 28 4E 94 B9 B6` at `$EB19-$EB20`. At `$ECA6-$ECB1`,
+`handle_cmd05` iterates Y from seven to zero, XORs each crypto result byte with
+`$EB19,Y`, accumulates every difference and accepts only an all-zero result.
+Mechanically concatenating those eight ROM bytes produced
+`a0860c284e94b9b6`, exactly matching the inactive production draft. The
+annotated `firmware/firmware-sec.s` records the same bytes as
+`cmd05_crypto_expected`.
+
+The promoted beta.6 ELF, SHA-256
+`66f1d3601ded3507e9dd05163eb323ecc8f23e6127e6d4048172ba72e8b73bfb`,
+was installed on cheetah and thinclient. Each host uses a fresh owner-only
+state directory at `~/.local/state/keysearcher/production` and an enabled user
+service. Cheetah automatically selected five idle-priority AVX2 CPU threads and
+the RTX 4060 CUDA provider. Thinclient uses only FPGA protocol-v3 build
+`0002000B` through the stable UART path
+`/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0`.
+
+The fresh production executors passed both server-issued generation-zero
+diagnostics before they were trusted. CPU benchmarked at 408,295 candidates/s,
+CUDA at 37,101,463 candidates/s and FPGA at 6,482,581 candidates/s. The
+project-controlled executor IDs are:
+
+- CPU: `db78b69e-8c35-4f5f-98f3-5ddd697ef0f7`
+- CUDA: `8ee45327-29c2-46a0-9c13-05b1bb81e242`
+- FPGA: `1c5bbfe9-e2c9-436d-b11b-bd6694fea34e`
+
+Campaign `cmd05-recovery-v2` was then activated from its zero-allocation draft.
+The seeded permuted schedule has hash
+`0cb7ea859abf0aa19aef376ab6a93f653eb73caef0f72ce4eb5bc8910c51e81a`.
+Its first three assignments contained 39,589,221,408 candidates, sized to
+approximately 15 minutes for each backend. The campaign was published so that
+the public dashboard shows validated progress, current rate and active-worker
+counts. The target remains absent from public HTML, and candidate disclosure
+remains an explicit administrator action.
+
+All three first assignments returned accepted `not_found` results without a
+conflicting profile. CPU validated 366,944,116 candidates, FPGA validated
+5,832,099,328 and CUDA validated 33,390,177,964. The total validated coverage
+after the first batch was exactly 39,589,221,408 candidates. The second batch
+was allocated immediately, all three workers remained active with zero service
+restarts, peak aggregate rate reached 44,049,936 candidates/s and no candidate
+had been reported.
+
+Cheetah has user lingering enabled, so its service starts without an interactive
+login. Thinclient's user service is enabled and currently running, but lingering
+is not enabled. An administrator must run `sudo loginctl enable-linger philpem`
+on thinclient to make the user service start before login after a reboot. The
+FPGA also loses its SRAM configuration on power loss; the documented privileged
+programming service still needs to be installed if unattended reboot recovery
+is required.
