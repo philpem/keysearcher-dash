@@ -89,31 +89,21 @@ def test_worker_scheduling_and_retention_defaults_are_bounded() -> None:
     assert config["IDEMPOTENCY_RETENTION_DAYS"] == 7
     assert config["SECURITY_EVENT_RETENTION_DAYS"] == 90
     assert config["METRICS_BEARER_TOKEN"] is None
-    assert config["TEST_ACCESS_KEY"] is None
+    assert config["TEST_PASSWORD"] is None
+    assert config["TEST_PASSWORD_ATTEMPTS_PER_MINUTE"] == 10
 
 
-def test_test_access_key_must_be_exactly_64_characters() -> None:
-    environment = {
-        "KEYSEARCHER_DATABASE_URL": "sqlite+pysqlite:///:memory:",
-        "KEYSEARCHER_SECRET_KEY": "test-secret",
-        "KEYSEARCHER_NODE_CREDENTIAL_PEPPER": "test-pepper",
-        "KEYSEARCHER_TEST_ACCESS_KEY": "too-short",
-    }
-    with pytest.raises(ConfigurationError, match="exactly 64 characters"):
-        load_config(environment)
-
-
-def test_test_access_key_is_preserved_for_authorization() -> None:
-    access_key = "a" * 64
+def test_test_password_is_preserved_without_a_machine_key_length_rule() -> None:
+    password = "correct horse battery staple"  # noqa: S105 - test fixture
     config = load_config(
         {
             "KEYSEARCHER_DATABASE_URL": "sqlite+pysqlite:///:memory:",
             "KEYSEARCHER_SECRET_KEY": "test-secret",
             "KEYSEARCHER_NODE_CREDENTIAL_PEPPER": "test-pepper",
-            "KEYSEARCHER_TEST_ACCESS_KEY": access_key,
+            "KEYSEARCHER_TEST_ACCESS_KEY": password,
         }
     )
-    assert config["TEST_ACCESS_KEY"] == access_key
+    assert config["TEST_PASSWORD"] == password
 
 
 def test_metrics_token_must_be_long_when_endpoint_is_enabled() -> None:

@@ -63,23 +63,23 @@ class ContributorStatus:
     last_result_at: dt.datetime
 
 
-def _test_access_authorization(access_key: str) -> str:
-    """Derive a revocable session value without retaining the access key."""
+def _test_access_authorization(password: str) -> str:
+    """Derive a revocable session value without retaining the password."""
 
     secret_key = str(current_app.config["SECRET_KEY"]).encode("utf-8")
-    return hmac.new(secret_key, access_key.encode("utf-8"), hashlib.sha256).hexdigest()
+    return hmac.new(secret_key, password.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def _test_preview_is_authorized() -> bool:
-    """Validate the signed session against the currently configured access key."""
+    """Validate the signed session against the currently configured password."""
 
-    access_key = current_app.config["TEST_ACCESS_KEY"]
+    password = current_app.config["TEST_PASSWORD"]
     authorization = session.get(_TEST_PREVIEW_SESSION_KEY)
-    if access_key is None or not isinstance(authorization, str):
+    if password is None or not isinstance(authorization, str):
         return False
     return hmac.compare_digest(
         authorization,
-        _test_access_authorization(access_key),
+        _test_access_authorization(password),
     )
 
 
@@ -102,7 +102,7 @@ def require_test_preview_access() -> ResponseReturnValue | None:
         return None
     if request.args.get("test") != "true":
         return None
-    if current_app.config["TEST_ACCESS_KEY"] is None:
+    if current_app.config["TEST_PASSWORD"] is None:
         abort(404)
     if not _test_preview_is_authorized():
         return _test_access_form(request.endpoint)
@@ -111,20 +111,22 @@ def require_test_preview_access() -> ResponseReturnValue | None:
 
 @status_blueprint.post("/test-access")
 def test_access() -> ResponseReturnValue:
-    """Exchange the configured preview key for a signed browser-session cookie."""
+    """Exchange the preview password for a signed browser-session cookie."""
 
-    access_key = current_app.config["TEST_ACCESS_KEY"]
-    if access_key is None:
+    password = current_app.config["TEST_PASSWORD"]
+    if password is None:
         abort(404)
 
     return_endpoint = request.form.get("return_endpoint", "")
     if return_endpoint not in _TEST_PREVIEW_ENDPOINTS:
         abort(400)
-    supplied_key = request.form.get("access_key", "")
-    if not hmac.compare_digest(supplied_key, access_key):
+    supplied_password = request.form.get("password", "")
+    supplied_authorization = _test_access_authorization(supplied_password)
+    expected_authorization = _test_access_authorization(password)
+    if not hmac.compare_digest(supplied_authorization, expected_authorization):
         return _test_access_form(return_endpoint, invalid=True), 401
 
-    session[_TEST_PREVIEW_SESSION_KEY] = _test_access_authorization(access_key)
+    session[_TEST_PREVIEW_SESSION_KEY] = expected_authorization
     return redirect(
         f"{url_for(return_endpoint)}?{urlencode({'test': 'true'})}",
         code=303,

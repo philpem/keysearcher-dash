@@ -25,6 +25,8 @@ def _limited_app(monkeypatch, clock: FixedMonotonicClock):
             "TESTING": True,
             "RATE_LIMIT_TIME_PROVIDER": clock,
             "NODE_REGISTRATIONS_PER_HOUR": 2,
+            "TEST_PASSWORD": "test password",
+            "TEST_PASSWORD_ATTEMPTS_PER_MINUTE": 2,
         }
     )
 
@@ -45,6 +47,24 @@ def test_registration_limit_returns_retry_after_and_resets(monkeypatch) -> None:
 
     clock.value += 3600
     assert client.post("/api/worker/v1/nodes", json={}).status_code == 422
+    application.extensions["keysearcher_database"].engine.dispose()
+
+
+def test_test_password_attempt_limit_returns_retry_after(monkeypatch) -> None:
+    clock = FixedMonotonicClock()
+    application = _limited_app(monkeypatch, clock)
+    client = application.test_client()
+    form = {"password": "wrong", "return_endpoint": "status.home"}
+
+    assert client.post("/test-access", data=form).status_code == 401
+    assert client.post("/test-access", data=form).status_code == 401
+    refused = client.post("/test-access", data=form)
+    assert refused.status_code == 429
+    assert refused.json["code"] == "rate_limited"
+    assert refused.headers["Retry-After"] == "60"
+
+    clock.value += 60
+    assert client.post("/test-access", data=form).status_code == 401
     application.extensions["keysearcher_database"].engine.dispose()
 
 

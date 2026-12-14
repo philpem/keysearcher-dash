@@ -194,11 +194,11 @@ def test_public_pages_exclude_private_campaigns(status_app, status_client) -> No
     assert "CMD05 recovery" not in response.text
 
 
-def test_test_preview_requires_body_key_then_uses_revocable_session(
+def test_test_preview_requires_body_password_then_uses_revocable_session(
     status_app, status_client
 ) -> None:
-    access_key = "a" * 64
-    status_app.config["TEST_ACCESS_KEY"] = access_key
+    password = "correct horse battery staple"  # noqa: S105 - test fixture
+    status_app.config["TEST_PASSWORD"] = password
     with status_app.app_context():
         _campaign(kind="test", publicly_visible=False)
         database.session.commit()
@@ -210,7 +210,7 @@ def test_test_preview_requires_body_key_then_uses_revocable_session(
 
     rejected = status_client.post(
         "/test-access",
-        data={"access_key": "wrong", "return_endpoint": "status.campaign_stats"},
+        data={"password": "wrong", "return_endpoint": "status.campaign_stats"},
     )
     assert rejected.status_code == 401
     assert "not accepted" in rejected.text
@@ -219,13 +219,13 @@ def test_test_preview_requires_body_key_then_uses_revocable_session(
     accepted = status_client.post(
         "/test-access",
         data={
-            "access_key": access_key,
+            "password": password,
             "return_endpoint": "status.campaign_stats",
         },
     )
     assert accepted.status_code == 303
     assert accepted.headers["Location"] == "/stats?test=true"
-    assert access_key not in accepted.headers["Set-Cookie"]
+    assert password not in accepted.headers["Set-Cookie"]
 
     preview = status_client.get("/stats?test=true")
     assert preview.status_code == 200
@@ -233,7 +233,7 @@ def test_test_preview_requires_body_key_then_uses_revocable_session(
     assert "No campaign configured" not in preview.text
     assert 'href="/?test=true"' in preview.text
 
-    status_app.config["TEST_ACCESS_KEY"] = "b" * 64
+    status_app.config["TEST_PASSWORD"] = "replacement password"  # noqa: S105
     rotated = status_client.get("/stats?test=true")
     assert "View the test campaign" in rotated.text
     assert "0 of" not in rotated.text
@@ -245,10 +245,13 @@ def test_test_preview_is_concealed_when_disabled(status_client) -> None:
 
 
 def test_test_access_rejects_unapproved_return_endpoint(status_app, status_client):
-    status_app.config["TEST_ACCESS_KEY"] = "a" * 64
+    status_app.config["TEST_PASSWORD"] = "test password"  # noqa: S105
     response = status_client.post(
         "/test-access",
-        data={"access_key": "a" * 64, "return_endpoint": "metrics.prometheus_metrics"},
+        data={
+            "password": "test password",
+            "return_endpoint": "metrics.prometheus_metrics",
+        },
     )
     assert response.status_code == 400
 

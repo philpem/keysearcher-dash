@@ -6,14 +6,14 @@
 <section class="access-panel mx-auto py-lg-4" aria-labelledby="access-heading">
   <p class="eyebrow mb-1">Restricted preview</p>
   <h1 id="access-heading" class="h2 mb-3">View the test campaign</h1>
-  <p id="access-help" class="text-secondary">Enter the test access key. The key is sent in the request body and is not stored in the browser cookie.</p>
+  <p id="access-help" class="text-secondary">Enter the test password. The password is sent in the request body and is not stored in the browser cookie.</p>
   {% if invalid %}
-  <div class="alert alert-danger" role="alert">The access key was not accepted.</div>
+  <div class="alert alert-danger" role="alert">The password was not accepted.</div>
   {% endif %}
   <form method="post" action="{{ url_for('status.test_access') }}">
     <input type="hidden" name="return_endpoint" value="{{ return_endpoint }}">
-    <label class="form-label" for="access-key">Access key</label>
-    <input class="form-control mb-3" id="access-key" name="access_key" type="password" required minlength="64" maxlength="64" autocomplete="current-password" aria-describedby="access-help" autofocus>
+    <label class="form-label" for="test-password">Password</label>
+    <input class="form-control mb-3" id="test-password" name="password" type="password" required autocomplete="current-password" aria-describedby="access-help" autofocus>
     <button class="btn btn-accent" type="submit">Continue</button>
   </form>
 </section>

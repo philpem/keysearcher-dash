@@ -1,4 +1,4 @@
-"""Bounded in-process abuse throttling for the public worker API.
+"""Bounded in-process abuse throttling for public HTTP entry points.
 
 This is a defense-in-depth limit, not distributed accounting: each Gunicorn
 process owns an independent fixed-window table. Anonymous registration is keyed
@@ -109,11 +109,22 @@ def init_rate_limits(app: Flask) -> None:
     app.extensions["keysearcher_rate_limiter"] = limiter
 
     @app.before_request
-    def enforce_worker_rate_limits() -> Response | None:
+    def enforce_public_rate_limits() -> Response | None:
+        source = request.remote_addr or "unknown"
+        if request.method == "POST" and request.path == "/test-access":
+            retry_after = limiter.acquire(
+                "test-password",
+                source,
+                app.config["TEST_PASSWORD_ATTEMPTS_PER_MINUTE"],
+                60,
+            )
+            if retry_after is not None:
+                return _limited_response(retry_after)
+            return None
+
         if not request.path.startswith("/api/worker/v1/"):
             return None
 
-        source = request.remote_addr or "unknown"
         retry_after = limiter.acquire(
             "worker-source",
             source,
