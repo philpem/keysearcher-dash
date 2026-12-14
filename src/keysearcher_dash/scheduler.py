@@ -7,8 +7,11 @@ or allocated-candidate counters a second time.
 """
 
 import datetime as dt
+import uuid
+from collections.abc import Collection
+from dataclasses import dataclass
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, select
 from sqlalchemy.orm import Session
 
 from keysearcher_dash.integrity import needs_qualification, reputation_profile
@@ -21,6 +24,33 @@ from keysearcher_dash.models import (
     WorkUnit,
 )
 from keysearcher_dash.reference import reference_verifier
+from keysearcher_dash.work_sizing import effective_executor_rate
+
+
+@dataclass(frozen=True)
+class AllocationLimits:
+    """Deployment-wide bounds for work sizing and concurrent executors.
+
+    Configuration validation guarantees that the effective-rate and global-count
+    product fits the campaign's signed 64-bit peak-rate representation.
+    """
+
+    maximum_effective_rate: int
+    maximum_active_executors: int
+    maximum_active_executors_per_node: int
+
+
+def allocation_capacity_available(
+    active_node_ids: Collection[uuid.UUID],
+    requesting_node_id: uuid.UUID,
+    limits: AllocationLimits,
+) -> bool:
+    """Return whether global and per-node concurrent-executor limits allow work."""
+
+    if len(active_node_ids) >= limits.maximum_active_executors:
+        return False
+    active_for_node = sum(node_id == requesting_node_id for node_id in active_node_ids)
+    return active_for_node < limits.maximum_active_executors_per_node
 
 
 def expire_leases(session: Session, now: dt.datetime) -> int:
@@ -151,7 +181,10 @@ def _candidate_verification_work_unit(
 
 
 def _new_primary_work_unit(
-    session: Session, campaign: Campaign, executor: Executor
+    session: Session,
+    campaign: Campaign,
+    executor: Executor,
+    limits: AllocationLimits,
 ) -> WorkUnit | None:
     """Consume one adaptive interval from the current traversal shard."""
 
@@ -169,7 +202,8 @@ def _new_primary_work_unit(
     rate = executor.measured_rate
     if rate is None or rate <= 0:
         raise RuntimeError("executor has no valid measured rate")
-    budget = rate * campaign.requested_work_seconds
+    effective_rate = effective_executor_rate(rate, limits.maximum_effective_rate)
+    budget = effective_rate * campaign.requested_work_seconds
     end_group = end_for_candidate_budget(first_group, shard.end_group, budget)
     candidate_count = reference_verifier.candidate_count(first_group, end_group)
     work_unit = WorkUnit(
@@ -204,10 +238,14 @@ def _lease_assignment(
     now: dt.datetime,
     minimum_lease_seconds: int,
     purpose: str,
+    limits: AllocationLimits,
 ) -> Assignment:
-    """Create one lease and update exact campaign activity peaks."""
+    """Create one lease and update policy-bounded campaign activity peaks."""
 
-    rate = executor.measured_rate or 1
+    rate = effective_executor_rate(
+        executor.measured_rate or 1,
+        limits.maximum_effective_rate,
+    )
     predicted_seconds = max(1, work_unit.candidate_count // rate)
     lease_seconds = max(minimum_lease_seconds, predicted_seconds * 4)
     assignment = Assignment(
@@ -229,7 +267,7 @@ def _lease_assignment(
     # transaction's assignment and every allocator committed before the lock was
     # acquired.
     session.flush()
-    active_executor_rates = (
+    active_executor_rows = session.execute(
         select(Assignment.executor_id, Executor.measured_rate)
         .join(Executor, Executor.id == Assignment.executor_id)
         .join(WorkUnit, WorkUnit.id == Assignment.work_unit_id)
@@ -238,14 +276,13 @@ def _lease_assignment(
             Assignment.state == "leased",
         )
         .distinct()
-        .subquery()
+    ).all()
+    active_executor_count = len(active_executor_rows)
+    active_search_rate = sum(
+        effective_executor_rate(measured_rate, limits.maximum_effective_rate)
+        for _executor_id, measured_rate in active_executor_rows
+        if measured_rate is not None
     )
-    active_executor_count, active_search_rate = session.execute(
-        select(
-            func.count(active_executor_rates.c.executor_id),
-            func.coalesce(func.sum(active_executor_rates.c.measured_rate), 0),
-        )
-    ).one()
     # The projection already includes the assignment flushed above.
     work_unit.campaign.peak_active_workers = max(
         work_unit.campaign.peak_active_workers,
@@ -264,6 +301,7 @@ def allocate_work(
     executor: Executor,
     now: dt.datetime,
     minimum_lease_seconds: int,
+    limits: AllocationLimits,
 ) -> Assignment | None:
     """Lease abandoned work first, otherwise consume the active schedule."""
 
@@ -286,6 +324,16 @@ def allocate_work(
     if existing_assignment is not None:
         return existing_assignment
 
+    active_executor_nodes = session.execute(
+        select(Assignment.executor_id, Executor.node_id)
+        .join(Executor, Executor.id == Assignment.executor_id)
+        .where(Assignment.state == "leased")
+        .distinct()
+    ).all()
+    active_node_ids = [node_id for _executor_id, node_id in active_executor_nodes]
+    if not allocation_capacity_available(active_node_ids, executor.node_id, limits):
+        return None
+
     if not executor.trusted:
         profile = reputation_profile(session, executor)
         if needs_qualification(profile):
@@ -299,6 +347,7 @@ def allocate_work(
                 now,
                 minimum_lease_seconds,
                 "qualification",
+                limits,
             )
 
     candidate_work = _candidate_verification_work_unit(session, campaign, executor)
@@ -310,6 +359,7 @@ def allocate_work(
             now,
             minimum_lease_seconds,
             "resolution",
+            limits,
         )
 
     integrity_work = _audit_work_unit(session, campaign, executor)
@@ -322,11 +372,12 @@ def allocate_work(
             now,
             minimum_lease_seconds,
             purpose,
+            limits,
         )
 
     work_unit = _replacement_work_unit(session, campaign, executor)
     if work_unit is None:
-        work_unit = _new_primary_work_unit(session, campaign, executor)
+        work_unit = _new_primary_work_unit(session, campaign, executor, limits)
     if work_unit is None:
         return None
     purpose = "reassignment" if work_unit.assignments else "primary"
@@ -337,4 +388,5 @@ def allocate_work(
         now,
         minimum_lease_seconds,
         purpose,
+        limits,
     )

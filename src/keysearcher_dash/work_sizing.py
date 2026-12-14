@@ -12,6 +12,14 @@ RATE_CHANGE_FACTOR = 4
 HISTORICAL_WEIGHT = 3
 
 
+def effective_executor_rate(reported_rate: int, maximum_rate: int) -> int:
+    """Bound a positive reported rate for scheduling and aggregate accounting."""
+
+    if reported_rate <= 0 or maximum_rate <= 0:
+        raise ValueError("reported and maximum executor rates must be positive")
+    return min(reported_rate, maximum_rate)
+
+
 def validate_benchmark_rate(rate: int) -> int:
     """Return a protocol benchmark rate or reject an implausible value.
 

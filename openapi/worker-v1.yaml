@@ -353,6 +353,10 @@ components:
       name: Idempotency-Key
       in: header
       required: true
+      description: >-
+        Client-generated mutation identifier. Byte-equivalent outcomes are retained
+        for at least the deployment's advertised retry window; clients retrying after
+        that window must also tolerate the resource-level idempotent response.
       schema:
         type: string
         format: uuid

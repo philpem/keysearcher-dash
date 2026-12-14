@@ -26,6 +26,7 @@ from keysearcher_dash.models import (
     WorkUnit,
 )
 from keysearcher_dash.reference import reference_verifier
+from keysearcher_dash.work_sizing import effective_executor_rate
 
 status_blueprint = Blueprint("status", __name__)
 
@@ -132,7 +133,10 @@ def _active_search_status(
     rate_by_backend = {backend_kind: 0 for backend_kind in BACKEND_KINDS}
     for _executor_id, backend_kind, measured_rate in rows:
         if measured_rate is not None:
-            rate_by_backend[backend_kind] += measured_rate
+            rate_by_backend[backend_kind] += effective_executor_rate(
+                measured_rate,
+                current_app.config["MAX_EFFECTIVE_EXECUTOR_RATE"],
+            )
 
     backend_rates = tuple(
         BackendRate(backend_kind, rate_by_backend[backend_kind])

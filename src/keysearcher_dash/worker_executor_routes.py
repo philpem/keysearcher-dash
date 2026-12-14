@@ -20,7 +20,7 @@ from keysearcher_dash.executor_lifecycle import (
     register_executor_configuration,
 )
 from keysearcher_dash.reference import reference_verifier
-from keysearcher_dash.scheduler import allocate_work
+from keysearcher_dash.scheduler import AllocationLimits, allocate_work
 from keysearcher_dash.work_sizing import validate_benchmark_rate
 from keysearcher_dash.worker_transport import (
     JsonObject,
@@ -181,6 +181,15 @@ def request_work(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
             executor,
             now,
             current_app.config["MINIMUM_LEASE_SECONDS"],
+            AllocationLimits(
+                maximum_effective_rate=current_app.config[
+                    "MAX_EFFECTIVE_EXECUTOR_RATE"
+                ],
+                maximum_active_executors=current_app.config["MAX_ACTIVE_EXECUTORS"],
+                maximum_active_executors_per_node=current_app.config[
+                    "MAX_ACTIVE_EXECUTORS_PER_NODE"
+                ],
+            ),
         )
         if assignment is None:
             return {"assignment": None, "retry_after_seconds": 30}, 200

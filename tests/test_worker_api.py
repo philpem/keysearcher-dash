@@ -395,6 +395,9 @@ def test_failed_diagnostic_blocks_work_until_configuration_changes(
 
 
 def test_trusted_cpu_vertical_slice_and_candidate_privacy(postgres_app) -> None:
+    # Retain the million-candidate raw benchmark while proving scheduler and
+    # public peak accounting use the independently configurable effective cap.
+    postgres_app.config["MAX_EFFECTIVE_EXECUTOR_RATE"] = 100
     client = postgres_app.test_client()
     runner = postgres_app.test_cli_runner()
     creation = runner.invoke(
@@ -470,7 +473,7 @@ def test_trusted_cpu_vertical_slice_and_candidate_privacy(postgres_app) -> None:
             select(Campaign).where(Campaign.slug == "known-key")
         )
         assert campaign_record is not None
-        assert campaign_record.peak_search_rate == 1_000_000
+        assert campaign_record.peak_search_rate == 100
     working_page = client.get("/stats")
     _assert_dashboard_summary(working_page, "Active executors", 1)
     _assert_dashboard_summary(working_page, "Contributing nodes", 0)
@@ -589,6 +592,12 @@ def test_credential_and_idempotency_fail_closed(postgres_app) -> None:
     )
     assert conflict.status_code == 409
     assert conflict.json["code"] == "idempotency_conflict"
+    repeated_conflict = client.post(
+        "/api/worker/v1/nodes",
+        json={**body, "credential": "B" * 43},
+        headers=headers,
+    )
+    assert repeated_conflict.status_code == 409
 
     executor_id = uuid.uuid4()
     unauthenticated = client.put(
@@ -720,6 +729,59 @@ def test_concurrent_work_requests_allocate_disjoint_intervals(postgres_app) -> N
         )
         assert campaign is not None
         assert campaign.validated_candidates == expected_validated_candidates
+
+
+def test_global_executor_limit_preserves_existing_lease_and_defers_new_work(
+    postgres_app,
+) -> None:
+    postgres_app.config["MAX_ACTIVE_EXECUTORS"] = 1
+    postgres_app.config["MAX_ACTIVE_EXECUTORS_PER_NODE"] = 1
+    runner = postgres_app.test_cli_runner()
+    creation = runner.invoke(
+        args=[
+            "campaign-create",
+            "--slug",
+            "executor-capacity",
+            "--name",
+            "Executor capacity",
+            "--kind",
+            "test",
+            "--target",
+            KNOWN_TARGET,
+            "--first-group",
+            str(KNOWN_GROUP),
+            "--end-group",
+            str(KNOWN_GROUP + 3),
+            "--work-seconds",
+            "1",
+        ]
+    )
+    assert creation.exit_code == 0, creation.output
+    activation = runner.invoke(args=["campaign-activate", "executor-capacity"])
+    assert activation.exit_code == 0, activation.output
+
+    with postgres_app.test_client() as client:
+        first = _registered_executor(client)
+        second = _registered_executor(client)
+        for executor_id in (first[1], second[1]):
+            trusted = runner.invoke(args=["executor-trust", executor_id])
+            assert trusted.exit_code == 0, trusted.output
+
+        first_work = _request_one_work(postgres_app, first)
+        assert first_work.status_code == 201
+        deferred = _request_one_work(postgres_app, second)
+        assert deferred.status_code == 200
+        assert deferred.json == {"assignment": None, "retry_after_seconds": 30}
+
+        repeated = _request_one_work(postgres_app, first)
+        assert repeated.status_code == 201
+        assert repeated.json == first_work.json
+
+        completed = _complete_not_found(client, first, first_work.json["assignment"])
+        assert completed.status_code == 201
+        admitted = _request_one_work(postgres_app, second)
+        assert admitted.status_code == 201
+        assert admitted.json["assignment"] is not None
 
 
 def test_expired_work_is_reassigned_and_late_results_count_once(postgres_app) -> None:

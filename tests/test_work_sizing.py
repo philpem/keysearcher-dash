@@ -4,9 +4,17 @@ import pytest
 
 from keysearcher_dash.work_sizing import (
     MAX_CANDIDATES_PER_SECOND,
+    effective_executor_rate,
     rate_from_completion,
     validate_benchmark_rate,
 )
+
+
+def test_effective_rate_caps_policy_without_rejecting_reported_rate() -> None:
+    assert effective_executor_rate(99, 100) == 99
+    assert effective_executor_rate(101, 100) == 100
+    with pytest.raises(ValueError, match="must be positive"):
+        effective_executor_rate(0, 100)
 
 
 def test_benchmark_rate_is_bounded_by_campaign_keyspace() -> None:

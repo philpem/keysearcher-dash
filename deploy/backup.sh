@@ -75,6 +75,11 @@ docker compose --profile maintenance --env-file "$environment_file" \
     --keep-daily 14 --keep-weekly 8 \
     --keep-monthly 12 --prune
 
+# Prune the live protocol bookkeeping only after an encrypted off-host snapshot
+# succeeds. The snapshot therefore remains available if retention policy or an
+# operator error removes more live data than expected.
+"$deployment_dir/deploy/admin.sh" protocol-retention-prune
+
 find "$backup_dir" -type f -name 'keysearcher-*.sql.gz*' \
     -mtime "+$retention_days" -delete
 trap - EXIT HUP INT TERM

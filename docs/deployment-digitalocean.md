@@ -137,6 +137,14 @@ output. `deploy.sh` refuses an environment file that is not owned by the
 deployment user with mode `0400` or `0600`, or which still contains a value from
 the checked-in example.
 
+The checked-in example also contains scheduler and protocol-retention limits.
+Their defaults are suitable for ordinary deployments. Exceptionally fast
+executors can report their full benchmark; the effective-rate ceiling only gives
+them shorter assignments, so raise it only when the global active-executor product
+still fits the validated rate-accounting bound. Daily backup maintenance applies
+the configured idempotency and security-event retention after a successful
+off-host snapshot.
+
 Create a private Backblaze B2 bucket and a standard application key restricted
 to that bucket. Use the S3-compatible API: the application key ID is
 `BACKUP_ACCESS_KEY_ID`, and the application key is
