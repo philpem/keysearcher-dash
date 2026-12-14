@@ -256,9 +256,7 @@ def test_real_worker_and_false_negative_simulator(postgres_app, tmp_path: Path) 
         assert trusted_completion.outcome == "candidate_reported"
         assert work_unit.validation_state == "validated"
         assert campaign.validated_candidates == work_unit.candidate_count
-        assert {
-            result.configuration_generation for result in diagnostic_results
-        } == {0}
+        assert {result.configuration_generation for result in diagnostic_results} == {0}
         trusted_diagnostics = [result for result in diagnostic_results if result.passed]
         failed_diagnostics = [
             result for result in diagnostic_results if not result.passed
