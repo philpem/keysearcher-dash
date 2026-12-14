@@ -532,3 +532,81 @@ packaged client artifact and will require the expanded boundary matrix and
 artifact-bound qualification report. The server's first-three-work-unit
 cross-validation remains a containment measure, not a substitute for that
 client release gate.
+
+## Private-preview deployment recovery
+
+Dashboard merge `2fdff8c` deployed application image
+`ghcr.io/philpem/keysearcher-dash@sha256:fea61e21d106d98408ea805b3f4ebc6816409afa4aad026cfe39858f5db0f420`.
+The application rejected the existing human-entered test-preview password at
+startup because the new configuration validation incorrectly required exactly
+64 characters. Both Gunicorn workers exited and the public readiness endpoint
+returned `502`.
+
+The documented rollback command created Backblaze B2 snapshot `7482ae4d`, but
+then stopped before replacing the application. Its post-backup retention step
+invoked `admin.sh --help` in the crash-looping application container. The
+previous immutable image
+`ghcr.io/philpem/keysearcher-dash@sha256:6ca6166c5ca5db8727fe01701c21d19115f91a45464bcecbfcbc428795249a8a`
+was therefore started directly with the production Compose file. Image
+bookkeeping was updated only after its internal readiness check succeeded. The
+rollback limitation is tracked as GitHub issue 41.
+
+Pull request 40 removed the inappropriate machine-token length rule while
+retaining the deployed environment name, added per-source password-attempt
+throttling, and documented the value as a password. Master workflow
+`49329933172` passed tests, published the corrected immutable image and deployed
+`ghcr.io/philpem/keysearcher-dash@sha256:25e5c858a2f7e0fc749b78cd735abef996d16607e6ed8da768f1e284f0800a85`.
+All three production containers were healthy afterwards, public readiness
+returned `200` with `{"status":"ok"}`, and `campaign-list` showed only the
+completed `staging-a`, `staging-b` and `staging-c-fpga` campaigns.
+
+## Protocol-v3 physical-backend preflight
+
+Client master commit `d349b5e57f7ae92bc03dc84b5ce290225fcf8530`
+combined safe automatic defaults, generation-zero diagnostic handling,
+two-stage graceful shutdown and the production protocol-v3 FPGA qualification
+policy. Master CI run `49334548428` passed the Ubuntu, Windows, sanitizer and
+core-release jobs. The downloaded core artifact's ELF SHA-256 was
+`609158f64f17063afda4455b0375f6f3c96b697ec32aa4b6571d23027bfa6025`;
+all packaged checksums, including both retained FPGA images, passed. The ELF's
+only dynamic dependency was glibc.
+
+The exact packaged ELF passed its local self-test on coyote. The default CPU
+executor selected five AVX2 bitsliced threads. The NVIDIA GeForce RTX 4060
+reported fingerprint `cuda-word-bitsliced-v1.8.9` and passed its smoke,
+16,777,216-candidate random-positive and random-negative tests. The same ELF
+was copied to thinclient and verified against the artifact checksum before use.
+Its FPGA self-test identified build `0002000B`, five tiles, 400 lanes,
+100/150 MHz clocks and feature mask `0x0000007f`; positive and negative tests
+passed. The board also returned its known physically invalid System Monitor
+values, which remained advisory and did not affect admission.
+
+Fresh state directories registered generation-zero CPU, CUDA and FPGA
+executors. Only those three project-controlled executors were marked trusted.
+The private `preflight-d-v3` test campaign used target `d79f844a0369d048`,
+sequential canonical interval `[5090331686, 5090331942)`, one-second work
+targets and 117,097,750 candidates. Draft inspection confirmed zero allocation,
+zero validation and no schedule hash before activation.
+
+Thinclient started first. Its FPGA benchmark measured 6,481,923 candidates/s,
+both server-issued diagnostics passed, and its first work unit recovered
+`23242526272829`. The server independently verified candidate report
+`c58fdddc-945a-4e11-bd3c-024e7e0dbd0b` and kept it withheld. Coyote then ran
+the CPU and CUDA executors concurrently. CPU measured 520,249 candidates/s;
+CUDA measured 36,647,809 candidates/s. Both executors passed positive and
+negative server diagnostics, with CUDA receiving them in negative-then-positive
+order.
+
+All 18 work units were accepted authoritatively with no conflicting profile:
+FPGA completed 70,389,088 candidates across 11 work units, CPU completed
+2,294,523 across five, and CUDA completed 44,414,139 across two. Campaign
+allocation and validated coverage both reached exactly 117,097,750. Peak active
+workers was three and peak aggregate search rate was 43,649,981 candidates/s.
+
+After both clients reported that no work remained, one Ctrl-C was sent to each.
+Both printed that shutdown was requested, confirmed that current work would be
+finished, printed `Shutdown complete.`, and exited successfully. The campaign
+was then administratively completed with the verified report. It remains
+private and the known test key remains withheld. The ordinary public dashboard
+contained neither the campaign slug nor candidate bytes, while `/?test=true`
+returned the restricted-preview password form.
