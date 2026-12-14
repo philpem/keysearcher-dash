@@ -20,7 +20,7 @@
 
 <section class="mb-5" aria-labelledby="run-heading">
   <h2 id="run-heading" class="h3 mb-3">Run a CPU worker</h2>
-  <p>Create a private state directory, then choose a thread count that leaves the machine comfortable for its usual work.</p>
+  <p>Create a private state directory, then choose a thread count that leaves the machine comfortable for its usual work. Replace <code>keysearcher_worker</code> with the executable supplied for your platform or build.</p>
   <pre class="command-block rounded-3 p-3"><code>mkdir -m 700 "$HOME/.local/state/keysearcher/node"
 ./keysearcher_worker \
   --server https://keysearcher.philpem.me.uk \

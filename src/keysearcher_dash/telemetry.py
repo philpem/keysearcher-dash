@@ -60,14 +60,33 @@ class CampaignOverview:
     active_search: ActiveSearchStatus
 
 
-def selected_campaign(session: Session) -> Campaign | None:
-    """Return the active campaign, falling back to the most recent campaign."""
+def _selected_campaign(session: Session, *criteria: object) -> Campaign | None:
+    """Select an active campaign first, then the most recently created match."""
 
     return session.scalar(
         select(Campaign)
+        .where(*criteria)
         .order_by((Campaign.state == "active").desc(), Campaign.created_at.desc())
         .limit(1)
     )
+
+
+def current_campaign(session: Session) -> Campaign | None:
+    """Return the operational campaign without applying public disclosure policy."""
+
+    return _selected_campaign(session)
+
+
+def public_campaign(session: Session) -> Campaign | None:
+    """Return the selected campaign explicitly approved for public disclosure."""
+
+    return _selected_campaign(session, Campaign.publicly_visible.is_(True))
+
+
+def test_campaign(session: Session) -> Campaign | None:
+    """Return the selected test campaign for an authenticated browser preview."""
+
+    return _selected_campaign(session, Campaign.kind == "test")
 
 
 def active_executors(

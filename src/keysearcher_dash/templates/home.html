@@ -4,8 +4,8 @@
 
 {% block header %}
 <header class="site-hero border-bottom">
-  <div class="container py-4">
-    <div class="d-flex flex-row flex-wrap align-items-end justify-content-between gap-3 mb-4">
+  <div class="container py-3 py-sm-4">
+    <div class="d-flex flex-row flex-wrap align-items-end justify-content-between gap-3 mb-3 mb-sm-4">
       <div>
         <p class="eyebrow mb-1">Distributed key recovery</p>
         <h1 class="display-5 fw-semibold mb-0">CMD05 distributed key search</h1>
@@ -15,7 +15,7 @@
       {% endif %}
     </div>
 
-    <dl class="row g-3 headline-stats mb-0">
+    <dl class="row g-2 g-sm-3 headline-stats mb-0">
       <div class="col-4">
         <div class="headline-stat h-100">
           <dt>Percent complete</dt>
@@ -102,7 +102,7 @@
       <p class="text-secondary mb-0">The worker keeps a durable local identity and can run at idle priority alongside normal desktop workloads.</p>
     </div>
     <div class="col-lg-auto">
-      <a class="btn btn-accent btn-lg" href="{{ url_for('status.join_project') }}">Join the search</a>
+      <a class="btn btn-accent btn-lg" href="{{ url_for('status.join_project', test='true' if test_preview else None) }}">Join the search</a>
     </div>
   </div>
 </section>

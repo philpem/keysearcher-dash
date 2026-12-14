@@ -19,7 +19,7 @@ from keysearcher_dash.database import database
 from keysearcher_dash.telemetry import (
     ActiveExecutor,
     campaign_overview,
-    selected_campaign,
+    current_campaign,
 )
 from keysearcher_dash.work_sizing import effective_executor_rate
 
@@ -116,7 +116,7 @@ def _metrics_document() -> PrometheusDocument:
         "keysearcher_campaign_present",
         "Whether a campaign is available for control-plane telemetry.",
     )
-    campaign = selected_campaign(database.session)
+    campaign = current_campaign(database.session)
     if campaign is None:
         document.sample("keysearcher_campaign_present", 0)
         return document
@@ -133,6 +133,11 @@ def _metrics_document() -> PrometheusDocument:
         "kind": campaign.kind,
         "slug": campaign.slug,
         "state": campaign.state,
+    }
+    stable_campaign_labels = {
+        "campaign_id": str(campaign.id),
+        "kind": campaign.kind,
+        "slug": campaign.slug,
     }
     document.sample("keysearcher_campaign_present", 1)
     document.gauge("keysearcher_campaign_info", "Current campaign identity and state.")
@@ -182,7 +187,7 @@ def _metrics_document() -> PrometheusDocument:
     )
     for name, help_text, value in aggregate_samples:
         document.gauge(name, help_text)
-        document.sample(name, value)
+        document.sample(name, value, **stable_campaign_labels)
 
     active_nodes = _active_node_metrics(
         overview.active_executors,
@@ -192,7 +197,9 @@ def _metrics_document() -> PrometheusDocument:
         "keysearcher_active_nodes",
         "Distinct nodes with an executor holding an unexpired campaign lease.",
     )
-    document.sample("keysearcher_active_nodes", len(active_nodes))
+    document.sample(
+        "keysearcher_active_nodes", len(active_nodes), **stable_campaign_labels
+    )
 
     node_families = (
         (
@@ -216,7 +223,11 @@ def _metrics_document() -> PrometheusDocument:
         document.gauge(name, help_text)
 
     for node_id, node in sorted(active_nodes.items()):
-        labels = {"node_id": node_id, "public_name": node.public_name}
+        labels = {
+            **stable_campaign_labels,
+            "node_id": node_id,
+            "public_name": node.public_name,
+        }
         document.sample(
             "keysearcher_node_active_executors",
             node.active_executors,

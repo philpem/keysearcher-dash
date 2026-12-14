@@ -129,6 +129,10 @@ body {
   background: var(--site-surface);
 }
 
+.access-panel {
+  max-width: 32rem;
+}
+
 .callout {
   border: 1px solid var(--site-border);
 }
@@ -232,15 +236,15 @@ footer {
 
 @media (max-width: 575.98px) {
   .headline-stat {
-    padding-left: 0.55rem;
+    padding-left: 0.35rem;
   }
 
   .headline-stat dt {
-    font-size: 0.66rem;
+    font-size: 0.6rem;
     letter-spacing: 0.02em;
   }
 
   .headline-stat dd {
-    font-size: 0.95rem;
+    font-size: 0.78rem;
   }
 }

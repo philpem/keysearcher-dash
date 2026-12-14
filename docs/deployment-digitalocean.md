@@ -146,6 +146,21 @@ still fits the validated rate-accounting bound. Daily backup maintenance applies
 the configured idempotency and security-event retention after a successful
 off-host snapshot.
 
+### Private test-campaign preview
+
+Set `KEYSEARCHER_TEST_ACCESS_KEY` to an independent value generated with
+`openssl rand -hex 32` to enable `/?test=true`. Without this setting the preview
+URL responds with 404. An unauthorized browser receives an access form; after a
+successful POST, Flask issues a secure, HTTP-only browser-session cookie. The
+access key is never placed in the URL or cookie. Rotating the configured key
+invalidates every existing preview session.
+
+The ordinary website displays only campaigns approved with
+`./deploy/admin.sh campaign-publish CAMPAIGN_SLUG`. Database migration leaves
+all existing campaigns private. Confirm the intended campaign with
+`campaign-status` before publishing it, and use `campaign-unpublish` to remove
+it from the public site without changing its scheduler state.
+
 ### Prometheus metrics from an external network
 
 The application exposes Prometheus text metrics at
@@ -199,6 +214,11 @@ executors. The remaining panels show progress, throughput and concurrency over
 time, candidate coverage, per-active-node rate and heartbeat age. Historical
 panels begin filling after Prometheus has collected samples; this deployment
 does not backfill observations from before the scrape job was enabled.
+
+Campaign-scoped series carry stable campaign ID, slug and kind labels, so a new
+campaign does not overwrite the previous campaign's Grafana history. The
+dashboard also reports the selected campaign identity, lifecycle state,
+Prometheus scrape health and whether the control plane exported a campaign.
 
 The scrape includes validated and allocated candidates, progress ratio, current
 and peak rates, active executor and node counts, and per-node metrics for nodes

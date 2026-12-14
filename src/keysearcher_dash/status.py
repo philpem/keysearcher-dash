@@ -1,4 +1,4 @@
-"""Disclosure-safe public campaign and contributor status.
+"""Disclosure-safe public campaign and authenticated test-preview status.
 
 Only aggregate campaign state and nodes with accepted work are shown. Candidate
 bytes, credentials, executor identifiers and nodes that merely registered remain
@@ -7,10 +7,22 @@ campaign aggregate supplies historical peak concurrency.
 """
 
 import datetime as dt
+import hashlib
+import hmac
 import uuid
 from dataclasses import dataclass
+from urllib.parse import urlencode
 
-from flask import Blueprint, current_app, render_template
+from flask import (
+    Blueprint,
+    abort,
+    current_app,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
 from flask.typing import ResponseReturnValue
 from sqlalchemy import func, select
 
@@ -27,10 +39,18 @@ from keysearcher_dash.models import (
 from keysearcher_dash.telemetry import (
     CampaignOverview,
     campaign_overview,
-    selected_campaign,
+    public_campaign,
+    test_campaign,
 )
 
 status_blueprint = Blueprint("status", __name__)
+
+_TEST_PREVIEW_ENDPOINTS = {
+    "status.home",
+    "status.join_project",
+    "status.campaign_stats",
+}
+_TEST_PREVIEW_SESSION_KEY = "test_preview_authorization"
 
 
 @dataclass(frozen=True)
@@ -41,6 +61,74 @@ class ContributorStatus:
     accepted_assignments: int
     accepted_candidates: int
     last_result_at: dt.datetime
+
+
+def _test_access_authorization(access_key: str) -> str:
+    """Derive a revocable session value without retaining the access key."""
+
+    secret_key = str(current_app.config["SECRET_KEY"]).encode("utf-8")
+    return hmac.new(secret_key, access_key.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _test_preview_is_authorized() -> bool:
+    """Validate the signed session against the currently configured access key."""
+
+    access_key = current_app.config["TEST_ACCESS_KEY"]
+    authorization = session.get(_TEST_PREVIEW_SESSION_KEY)
+    if access_key is None or not isinstance(authorization, str):
+        return False
+    return hmac.compare_digest(
+        authorization,
+        _test_access_authorization(access_key),
+    )
+
+
+def _test_access_form(endpoint: str, *, invalid: bool = False) -> str:
+    """Render the same-origin preview login without putting secrets in the URL."""
+
+    return render_template(
+        "test_access.html",
+        return_endpoint=endpoint,
+        invalid=invalid,
+        test_preview=False,
+    )
+
+
+@status_blueprint.before_request
+def require_test_preview_access() -> ResponseReturnValue | None:
+    """Gate every `?test=true` page before selecting any test campaign data."""
+
+    if request.endpoint not in _TEST_PREVIEW_ENDPOINTS:
+        return None
+    if request.args.get("test") != "true":
+        return None
+    if current_app.config["TEST_ACCESS_KEY"] is None:
+        abort(404)
+    if not _test_preview_is_authorized():
+        return _test_access_form(request.endpoint)
+    return None
+
+
+@status_blueprint.post("/test-access")
+def test_access() -> ResponseReturnValue:
+    """Exchange the configured preview key for a signed browser-session cookie."""
+
+    access_key = current_app.config["TEST_ACCESS_KEY"]
+    if access_key is None:
+        abort(404)
+
+    return_endpoint = request.form.get("return_endpoint", "")
+    if return_endpoint not in _TEST_PREVIEW_ENDPOINTS:
+        abort(400)
+    supplied_key = request.form.get("access_key", "")
+    if not hmac.compare_digest(supplied_key, access_key):
+        return _test_access_form(return_endpoint, invalid=True), 401
+
+    session[_TEST_PREVIEW_SESSION_KEY] = _test_access_authorization(access_key)
+    return redirect(
+        f"{url_for(return_endpoint)}?{urlencode({'test': 'true'})}",
+        code=303,
+    )
 
 
 def _redacted_node_id(node_id: uuid.UUID) -> str:
@@ -121,41 +209,58 @@ def _campaign_overview(campaign: Campaign) -> CampaignOverview:
     )
 
 
-def _page_context(overview: CampaignOverview | None) -> dict[str, object]:
+def _page_context(
+    overview: CampaignOverview | None, *, test_preview: bool
+) -> dict[str, object]:
     """Return common presentation helpers and headline campaign figures."""
 
     return {
         "overview": overview,
         "format_count": _format_count,
         "human_rate": _human_rate,
+        "test_preview": test_preview,
     }
+
+
+def _page_campaign() -> tuple[Campaign | None, bool]:
+    """Apply public or authenticated-test campaign selection for one page."""
+
+    preview = request.args.get("test") == "true"
+    campaign = (
+        test_campaign(database.session)
+        if preview
+        else public_campaign(database.session)
+    )
+    return campaign, preview
 
 
 @status_blueprint.get("/")
 def home() -> ResponseReturnValue:
     """Render project context with the current campaign headline figures."""
 
-    campaign = selected_campaign(database.session)
+    campaign, preview = _page_campaign()
     overview = _campaign_overview(campaign) if campaign is not None else None
-    return render_template("home.html", **_page_context(overview))
+    return render_template("home.html", **_page_context(overview, test_preview=preview))
 
 
 @status_blueprint.get("/join")
 def join_project() -> ResponseReturnValue:
     """Render public worker installation and participation guidance."""
 
-    campaign = selected_campaign(database.session)
+    campaign, preview = _page_campaign()
     overview = _campaign_overview(campaign) if campaign is not None else None
-    return render_template("join.html", **_page_context(overview))
+    return render_template("join.html", **_page_context(overview, test_preview=preview))
 
 
 @status_blueprint.get("/stats")
 def campaign_stats() -> ResponseReturnValue:
     """Render detailed disclosure-safe campaign and contributor statistics."""
 
-    campaign = selected_campaign(database.session)
+    campaign, preview = _page_campaign()
     if campaign is None:
-        return render_template("stats.html", **_page_context(None))
+        return render_template(
+            "stats.html", **_page_context(None, test_preview=preview)
+        )
 
     overview = _campaign_overview(campaign)
     verified_candidates = database.session.execute(
@@ -176,7 +281,7 @@ def campaign_stats() -> ResponseReturnValue:
     contributors = _contributors(campaign.id)
     return render_template(
         "stats.html",
-        **_page_context(overview),
+        **_page_context(overview, test_preview=preview),
         verified_candidate_count=len(verified_candidates),
         disclosed_candidates=disclosed_candidates,
         contributors=contributors,

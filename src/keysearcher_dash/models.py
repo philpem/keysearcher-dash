@@ -11,6 +11,7 @@ import uuid
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -82,6 +83,7 @@ class Campaign(Base):
     work_generator_version: Mapped[int] = mapped_column(Integer, default=1)
     requested_work_seconds: Mapped[int] = mapped_column(Integer, default=900)
     state: Mapped[str] = mapped_column(String(16), default="draft")
+    publicly_visible: Mapped[bool] = mapped_column(Boolean, default=False)
     current_shard_order: Mapped[int] = mapped_column(Integer, default=0)
     current_group: Mapped[int | None] = mapped_column(BigInteger)
     allocated_candidates: Mapped[int] = mapped_column(BigInteger, default=0)
@@ -495,6 +497,7 @@ class AdministrativeEvent(Base):
             "event_type IN ('campaign_created', 'campaign_activated', "
             "'campaign_paused', 'campaign_resumed', 'campaign_cancelled', "
             "'campaign_completed', 'campaign_coverage_reconciled', "
+            "'campaign_published', 'campaign_unpublished', "
             "'candidate_disclosed', 'executor_trusted', 'executor_untrusted', "
             "'node_revoked', 'backend_results_rework_requested')",
             name="administrative_event_type_valid",
