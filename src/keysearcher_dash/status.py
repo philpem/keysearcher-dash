@@ -14,7 +14,6 @@ from flask import Blueprint, current_app, render_template
 from flask.typing import ResponseReturnValue
 from sqlalchemy import func, select
 
-from keysearcher_dash.backend_kinds import BACKEND_KINDS
 from keysearcher_dash.database import database
 from keysearcher_dash.models import (
     Assignment,
@@ -25,8 +24,11 @@ from keysearcher_dash.models import (
     Node,
     WorkUnit,
 )
-from keysearcher_dash.reference import reference_verifier
-from keysearcher_dash.work_sizing import effective_executor_rate
+from keysearcher_dash.telemetry import (
+    CampaignOverview,
+    campaign_overview,
+    selected_campaign,
+)
 
 status_blueprint = Blueprint("status", __name__)
 
@@ -39,33 +41,6 @@ class ContributorStatus:
     accepted_assignments: int
     accepted_candidates: int
     last_result_at: dt.datetime
-
-
-@dataclass(frozen=True)
-class BackendRate:
-    """Estimated rate attributed to one public backend category."""
-
-    backend_kind: str
-    candidates_per_second: int
-
-
-@dataclass(frozen=True)
-class ActiveSearchStatus:
-    """Disclosure-safe aggregate of executors with current campaign leases."""
-
-    executor_count: int
-    estimated_candidates_per_second: int
-    backend_rates: tuple[BackendRate, ...]
-
-
-@dataclass(frozen=True)
-class CampaignOverview:
-    """Campaign aggregates shared by the home and detailed statistics pages."""
-
-    campaign: Campaign
-    total_candidates: int
-    progress_percent: float
-    active_search: ActiveSearchStatus
 
 
 def _redacted_node_id(node_id: uuid.UUID) -> str:
@@ -107,49 +82,6 @@ def _contributors(campaign_id: uuid.UUID) -> list[ContributorStatus]:
     return contributors
 
 
-def _active_search_status(
-    campaign_id: uuid.UUID, now: dt.datetime
-) -> ActiveSearchStatus:
-    """Summarise current leases without exposing executor or node identity.
-
-    The query deliberately selects distinct executor records. Under normal
-    allocation an executor has at most one lease, but deduplication prevents a
-    data anomaly from multiplying its smoothed rate on the public dashboard.
-    Unbenchmarked executors still count as active while contributing no rate.
-    """
-
-    rows = database.session.execute(
-        select(Executor.id, Executor.backend_kind, Executor.measured_rate)
-        .join(Assignment, Assignment.executor_id == Executor.id)
-        .join(WorkUnit, WorkUnit.id == Assignment.work_unit_id)
-        .where(
-            WorkUnit.campaign_id == campaign_id,
-            Assignment.state == "leased",
-            Assignment.lease_expires_at > now,
-        )
-        .distinct()
-    ).all()
-
-    rate_by_backend = {backend_kind: 0 for backend_kind in BACKEND_KINDS}
-    for _executor_id, backend_kind, measured_rate in rows:
-        if measured_rate is not None:
-            rate_by_backend[backend_kind] += effective_executor_rate(
-                measured_rate,
-                current_app.config["MAX_EFFECTIVE_EXECUTOR_RATE"],
-            )
-
-    backend_rates = tuple(
-        BackendRate(backend_kind, rate_by_backend[backend_kind])
-        for backend_kind in BACKEND_KINDS
-        if rate_by_backend[backend_kind] > 0
-    )
-    return ActiveSearchStatus(
-        executor_count=len(rows),
-        estimated_candidates_per_second=sum(rate_by_backend.values()),
-        backend_rates=backend_rates,
-    )
-
-
 def _format_count(value: int) -> str:
     """Format an exact integer for public display without losing precision."""
 
@@ -178,30 +110,14 @@ def _human_rate(candidates_per_second: int) -> str:
     return f"{candidates_per_second:,} candidates/s"
 
 
-def _selected_campaign() -> Campaign | None:
-    """Return the active campaign, falling back to the most recent campaign."""
-
-    return database.session.scalar(
-        select(Campaign)
-        .order_by((Campaign.state == "active").desc(), Campaign.created_at.desc())
-        .limit(1)
-    )
-
-
 def _campaign_overview(campaign: Campaign) -> CampaignOverview:
     """Build the small aggregate shared by every public page header."""
 
-    total_candidates = reference_verifier.candidate_count(
-        campaign.first_group, campaign.end_group
-    )
-    return CampaignOverview(
-        campaign=campaign,
-        total_candidates=total_candidates,
-        progress_percent=100.0 * campaign.validated_candidates / total_candidates,
-        active_search=_active_search_status(
-            campaign.id,
-            current_app.config["TIME_PROVIDER"](),
-        ),
+    return campaign_overview(
+        database.session,
+        campaign,
+        current_app.config["TIME_PROVIDER"](),
+        current_app.config["MAX_EFFECTIVE_EXECUTOR_RATE"],
     )
 
 
@@ -219,7 +135,7 @@ def _page_context(overview: CampaignOverview | None) -> dict[str, object]:
 def home() -> ResponseReturnValue:
     """Render project context with the current campaign headline figures."""
 
-    campaign = _selected_campaign()
+    campaign = selected_campaign(database.session)
     overview = _campaign_overview(campaign) if campaign is not None else None
     return render_template("home.html", **_page_context(overview))
 
@@ -228,7 +144,7 @@ def home() -> ResponseReturnValue:
 def join_project() -> ResponseReturnValue:
     """Render public worker installation and participation guidance."""
 
-    campaign = _selected_campaign()
+    campaign = selected_campaign(database.session)
     overview = _campaign_overview(campaign) if campaign is not None else None
     return render_template("join.html", **_page_context(overview))
 
@@ -237,7 +153,7 @@ def join_project() -> ResponseReturnValue:
 def campaign_stats() -> ResponseReturnValue:
     """Render detailed disclosure-safe campaign and contributor statistics."""
 
-    campaign = _selected_campaign()
+    campaign = selected_campaign(database.session)
     if campaign is None:
         return render_template("stats.html", **_page_context(None))
 

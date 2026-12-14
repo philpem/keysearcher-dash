@@ -1,0 +1,145 @@
+"""Shared read model for public status and authenticated operations telemetry.
+
+This module owns the definition of a currently active executor and the effective
+rate policy applied to it. Browser presentation and Prometheus encoding consume
+the same immutable snapshots, preventing the two observability surfaces from
+silently disagreeing about campaign selection, lease activity or capped rates.
+"""
+
+import datetime as dt
+import uuid
+from dataclasses import dataclass
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from keysearcher_dash.backend_kinds import BACKEND_KINDS
+from keysearcher_dash.models import Assignment, Campaign, Executor, Node, WorkUnit
+from keysearcher_dash.reference import reference_verifier
+from keysearcher_dash.work_sizing import effective_executor_rate
+
+
+@dataclass(frozen=True)
+class ActiveExecutor:
+    """One distinct executor holding an unexpired campaign lease."""
+
+    executor_id: uuid.UUID
+    node_id: uuid.UUID
+    node_public_name: str | None
+    backend_kind: str
+    measured_rate: int | None
+    last_seen_at: dt.datetime
+    trusted: bool
+
+
+@dataclass(frozen=True)
+class BackendRate:
+    """Estimated effective rate attributed to one public backend category."""
+
+    backend_kind: str
+    candidates_per_second: int
+
+
+@dataclass(frozen=True)
+class ActiveSearchStatus:
+    """Disclosure-safe aggregate of executors with current campaign leases."""
+
+    executor_count: int
+    estimated_candidates_per_second: int
+    backend_rates: tuple[BackendRate, ...]
+
+
+@dataclass(frozen=True)
+class CampaignOverview:
+    """Campaign aggregates shared by browser and operations telemetry."""
+
+    campaign: Campaign
+    total_candidates: int
+    progress_percent: float
+    active_executors: tuple[ActiveExecutor, ...]
+    active_search: ActiveSearchStatus
+
+
+def selected_campaign(session: Session) -> Campaign | None:
+    """Return the active campaign, falling back to the most recent campaign."""
+
+    return session.scalar(
+        select(Campaign)
+        .order_by((Campaign.state == "active").desc(), Campaign.created_at.desc())
+        .limit(1)
+    )
+
+
+def active_executors(
+    session: Session,
+    campaign_id: uuid.UUID,
+    now: dt.datetime,
+) -> tuple[ActiveExecutor, ...]:
+    """Return distinct executors holding leases that are active at ``now``."""
+
+    rows = session.execute(
+        select(
+            Executor.id,
+            Node.id,
+            Node.public_name,
+            Executor.backend_kind,
+            Executor.measured_rate,
+            Executor.last_seen_at,
+            Executor.trusted,
+        )
+        .join(Node, Node.id == Executor.node_id)
+        .join(Assignment, Assignment.executor_id == Executor.id)
+        .join(WorkUnit, WorkUnit.id == Assignment.work_unit_id)
+        .where(
+            WorkUnit.campaign_id == campaign_id,
+            Assignment.state == "leased",
+            Assignment.lease_expires_at > now,
+        )
+        .distinct()
+    ).all()
+    return tuple(ActiveExecutor(*row) for row in rows)
+
+
+def active_search_status(
+    executors: tuple[ActiveExecutor, ...], maximum_effective_rate: int
+) -> ActiveSearchStatus:
+    """Aggregate one active-executor snapshot with the scheduling rate policy."""
+
+    rate_by_backend = {backend_kind: 0 for backend_kind in BACKEND_KINDS}
+    for executor in executors:
+        if executor.measured_rate is not None:
+            rate_by_backend[executor.backend_kind] += effective_executor_rate(
+                executor.measured_rate,
+                maximum_effective_rate,
+            )
+    backend_rates = tuple(
+        BackendRate(backend_kind, rate_by_backend[backend_kind])
+        for backend_kind in BACKEND_KINDS
+        if rate_by_backend[backend_kind] > 0
+    )
+    return ActiveSearchStatus(
+        executor_count=len(executors),
+        estimated_candidates_per_second=sum(rate_by_backend.values()),
+        backend_rates=backend_rates,
+    )
+
+
+def campaign_overview(
+    session: Session,
+    campaign: Campaign,
+    now: dt.datetime,
+    maximum_effective_rate: int,
+) -> CampaignOverview:
+    """Build the authoritative observability snapshot for one campaign."""
+
+    total_candidates = reference_verifier.candidate_count(
+        campaign.first_group, campaign.end_group
+    )
+    executors = active_executors(session, campaign.id, now)
+    return CampaignOverview(
+        campaign=campaign,
+        total_candidates=total_candidates,
+        progress_percent=100.0 * campaign.validated_candidates / total_candidates,
+        active_executors=executors,
+        active_search=active_search_status(executors, maximum_effective_rate),
+    )

@@ -310,6 +310,14 @@ class Assignment(Base):
             "backend_version",
             "configuration_fingerprint",
         ),
+        # Active leases are bounded, while completed assignment history grows
+        # throughout a campaign. Telemetry and expiry processing start from this
+        # index so routine operations do not scan that historical evidence.
+        Index(
+            "ix_assignment_state_lease_expires_at",
+            "state",
+            "lease_expires_at",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
