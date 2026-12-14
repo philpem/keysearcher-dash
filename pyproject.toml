@@ -19,6 +19,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "hypothesis==6.173.2",
     "openapi-core[flask]==0.23.1",
     "pytest==9.2.0",
     "ruff==0.17.7",
@@ -28,9 +29,10 @@ dev = [
 packages = ["src/keysearcher_dash"]
 
 [tool.pytest.ini_options]
-addopts = "-ra --strict-config --strict-markers"
+addopts = "-ra --strict-config --strict-markers -m 'not load'"
 testpaths = ["tests"]
 markers = [
+    "load: bounded concurrency verification enabled on schedule or explicitly",
     "staging: longer-running deployment rehearsal enabled explicitly by the operator",
 ]
 
