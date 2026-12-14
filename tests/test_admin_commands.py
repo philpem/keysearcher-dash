@@ -16,6 +16,7 @@ from keysearcher_dash.models import (
     AdministrativeEvent,
     Assignment,
     Campaign,
+    CampaignShard,
     CompletionResult,
     DiagnosticResult,
     Executor,
@@ -89,6 +90,61 @@ def test_campaign_lifecycle_is_inspectable_and_audited(postgres_app) -> None:
     }
     for event_type, expected_count in expected_event_counts.items():
         assert events.output.count(event_type) == expected_count
+
+
+def test_full_permuted_campaign_activation_does_not_materialise_shards(
+    postgres_app,
+) -> None:
+    """Production-scale activation stores policy, not one row per range."""
+
+    runner = postgres_app.test_cli_runner()
+    created = runner.invoke(
+        args=[
+            "campaign-create",
+            "--slug",
+            "lazy-full-space",
+            "--name",
+            "Lazy full-space schedule",
+            "--kind",
+            "recovery",
+            "--target",
+            "a0860c284e94b9b6",
+            "--first-group",
+            "0",
+            "--end-group",
+            "34158804736",
+            "--traversal-order",
+            "permuted",
+            "--shard-candidates",
+            "100000000000",
+        ]
+    )
+    assert created.exit_code == 0, created.output
+    activated = runner.invoke(args=["campaign-activate", "lazy-full-space"])
+    assert activated.exit_code == 0, activated.output
+
+    with postgres_app.app_context():
+        campaign = database.session.scalar(
+            select(Campaign).where(Campaign.slug == "lazy-full-space")
+        )
+        assert campaign is not None
+        assert campaign.schedule_version == 2
+        assert campaign.traversal_seed is not None
+        assert campaign.schedule_hash is not None
+        assert database.session.scalar(select(func.count(CampaignShard.id))) == 0
+
+        event = database.session.scalar(
+            select(AdministrativeEvent).where(
+                AdministrativeEvent.event_type == "campaign_activated"
+            )
+        )
+        assert event is not None
+        assert json.loads(event.detail) == {
+            "schedule_hash": campaign.schedule_hash.hex(),
+            "schedule_version": 2,
+            "shard_count": 720576,
+            "traversal_order": "permuted",
+        }
 
 
 def test_paused_campaign_coverage_can_be_reconciled_and_is_audited(
