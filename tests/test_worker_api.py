@@ -850,11 +850,24 @@ def test_expired_work_is_reassigned_and_late_results_count_once(postgres_app) ->
         )
         assert original_status.json["state"] == "expired"
 
+        # A worker may finish locally after its lease expires. Candidate
+        # evidence from that original attempt remains valuable even after the
+        # server has reassigned the interval: rejecting it could turn a real
+        # recovery into an undetected false negative.
+        late_candidate = client.post(
+            f"/api/worker/v1/nodes/{first[0]}/assignments/"
+            f"{original['assignment_id']}/candidates",
+            json={"candidate": KNOWN_CANDIDATE},
+            headers=_idempotency(first[2]),
+        )
+        assert late_candidate.status_code == 201
+        assert late_candidate.json["verification_state"] == "verified"
+
         late_completion = client.post(
             f"/api/worker/v1/nodes/{first[0]}/assignments/"
             f"{original['assignment_id']}/completion",
             json={
-                "outcome": "not_found",
+                "outcome": "candidate_reported",
                 "candidates_tested": original["candidate_count"],
                 "elapsed_ms": 1_000,
             },
@@ -863,11 +876,20 @@ def test_expired_work_is_reassigned_and_late_results_count_once(postgres_app) ->
         assert late_completion.status_code == 201
         assert late_completion.json["accepted"] is True
 
+        replacement_candidate = client.post(
+            f"/api/worker/v1/nodes/{second[0]}/assignments/"
+            f"{replacement['assignment_id']}/candidates",
+            json={"candidate": KNOWN_CANDIDATE},
+            headers=_idempotency(second[2]),
+        )
+        assert replacement_candidate.status_code == 201
+        assert replacement_candidate.json["verification_state"] == "verified"
+
         replacement_completion = client.post(
             f"/api/worker/v1/nodes/{second[0]}/assignments/"
             f"{replacement['assignment_id']}/completion",
             json={
-                "outcome": "not_found",
+                "outcome": "candidate_reported",
                 "candidates_tested": replacement["candidate_count"],
                 "elapsed_ms": 900,
             },
