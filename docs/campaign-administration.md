@@ -288,6 +288,14 @@ duration. Successful completions lasting at least five seconds refine that rate
 with a bounded moving average. Short diagnostic and qualification jobs do not
 affect the estimate.
 
+The server retains the reported benchmark for diagnostics but caps its effect on
+work sizing, lease prediction and public rate accounting with
+`KEYSEARCHER_MAX_EFFECTIVE_EXECUTOR_RATE`. Hardware above that ceiling remains
+eligible and returns for another assignment sooner. Global and per-node active
+executor limits prevent one installation from exhausting allocation or overflowing
+the historical rate counter. The defaults and deployment overrides are documented
+in `deploy/production.env.example`; startup rejects an unsafe combination.
+
 Run `lease-expire` from periodic host maintenance to mark overdue leases
 explicitly:
 
@@ -298,6 +306,26 @@ explicitly:
 Allocation also expires overdue leases before preferring abandoned work for
 reassignment. Late results remain admissible, and authoritative duplicates
 increase exact coverage only once.
+
+## Protocol retention
+
+Successful mutation outcomes are retained for seven days by default, covering
+normal delayed retries without making the public API an unbounded database sink.
+Idempotency conflicts are coalesced by node and operation scope for one hour and
+retained for 90 days by default. All three periods are configurable in the
+production environment.
+
+The scheduled backup runs `protocol-retention-prune` only after the encrypted
+off-host snapshot and its retention pass succeed. Operators can run the same
+maintenance explicitly:
+
+```sh
+./deploy/admin.sh protocol-retention-prune
+```
+
+After an idempotency outcome expires, a repeated mutation relies on the underlying
+resource operation's idempotent behavior and may return `200` instead of replaying
+its original `201` response.
 
 ## Integrity policy
 

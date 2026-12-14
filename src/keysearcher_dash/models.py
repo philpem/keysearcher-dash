@@ -456,6 +456,14 @@ class SecurityEvent(Base):
             "event_type IN ('idempotency_conflict')",
             name="security_event_type_valid",
         ),
+        Index(
+            "ix_security_event_coalesce",
+            "node_id",
+            "event_type",
+            "scope",
+            "created_at",
+        ),
+        Index("ix_security_event_created_at", "created_at"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -523,7 +531,10 @@ class IdempotencyRecord(Base):
     """Stored outcome of one mutation, bound to its request content and owner."""
 
     __tablename__ = "idempotency_record"
-    __table_args__ = (UniqueConstraint("scope", "idempotency_key"),)
+    __table_args__ = (
+        UniqueConstraint("scope", "idempotency_key"),
+        Index("ix_idempotency_record_created_at", "created_at"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     scope: Mapped[str] = mapped_column(String(200))

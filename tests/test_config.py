@@ -73,3 +73,54 @@ def test_production_rejects_short_credential_pepper() -> None:
     }
     with pytest.raises(ConfigurationError, match="PEPPER must contain at least 32"):
         load_config(environment)
+
+
+def test_worker_scheduling_and_retention_defaults_are_bounded() -> None:
+    config = load_config(
+        {
+            "KEYSEARCHER_DATABASE_URL": "sqlite+pysqlite:///:memory:",
+            "KEYSEARCHER_SECRET_KEY": "test-secret",
+            "KEYSEARCHER_NODE_CREDENTIAL_PEPPER": "test-pepper",
+        }
+    )
+    assert config["MAX_EFFECTIVE_EXECUTOR_RATE"] == 100_000_000_000
+    assert config["MAX_ACTIVE_EXECUTORS"] == 4096
+    assert config["MAX_ACTIVE_EXECUTORS_PER_NODE"] == 64
+    assert config["IDEMPOTENCY_RETENTION_DAYS"] == 7
+    assert config["SECURITY_EVENT_RETENTION_DAYS"] == 90
+
+
+def test_worker_scheduling_limits_must_fit_rate_accounting() -> None:
+    environment = {
+        "KEYSEARCHER_DATABASE_URL": "sqlite+pysqlite:///:memory:",
+        "KEYSEARCHER_SECRET_KEY": "test-secret",
+        "KEYSEARCHER_NODE_CREDENTIAL_PEPPER": "test-pepper",
+        "KEYSEARCHER_MAX_EFFECTIVE_EXECUTOR_RATE": str(1 << 56),
+        "KEYSEARCHER_MAX_ACTIVE_EXECUTORS": "128",
+        "KEYSEARCHER_MAX_ACTIVE_EXECUTORS_PER_NODE": "1",
+    }
+    with pytest.raises(ConfigurationError, match="overflow campaign rate accounting"):
+        load_config(environment)
+
+
+def test_effective_rate_cannot_exceed_protocol_rate_bound() -> None:
+    environment = {
+        "KEYSEARCHER_DATABASE_URL": "sqlite+pysqlite:///:memory:",
+        "KEYSEARCHER_SECRET_KEY": "test-secret",
+        "KEYSEARCHER_NODE_CREDENTIAL_PEPPER": "test-pepper",
+        "KEYSEARCHER_MAX_EFFECTIVE_EXECUTOR_RATE": str((1 << 56) + 1),
+    }
+    with pytest.raises(ConfigurationError, match="complete-keyspace rate bound"):
+        load_config(environment)
+
+
+def test_per_node_executor_limit_cannot_exceed_global_limit() -> None:
+    environment = {
+        "KEYSEARCHER_DATABASE_URL": "sqlite+pysqlite:///:memory:",
+        "KEYSEARCHER_SECRET_KEY": "test-secret",
+        "KEYSEARCHER_NODE_CREDENTIAL_PEPPER": "test-pepper",
+        "KEYSEARCHER_MAX_ACTIVE_EXECUTORS": "2",
+        "KEYSEARCHER_MAX_ACTIVE_EXECUTORS_PER_NODE": "3",
+    }
+    with pytest.raises(ConfigurationError, match="must not exceed"):
+        load_config(environment)

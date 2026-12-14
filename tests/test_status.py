@@ -245,6 +245,22 @@ def test_active_unbenchmarked_executor_reports_rate_as_unavailable(
     assert "Estimated rate by backend" not in response.text
 
 
+def test_current_rate_caps_each_executor_at_effective_policy(
+    status_app, status_client
+) -> None:
+    status_app.config["MAX_EFFECTIVE_EXECUTOR_RATE"] = 1_000
+    with status_app.app_context():
+        campaign = _campaign()
+        executor = _executor(backend_kind="cuda", measured_rate=50_000)
+        _assignment(campaign, executor, 0)
+        database.session.commit()
+
+    response = status_client.get("/stats")
+    assert response.status_code == 200
+    assert "1.00 thousand candidates/s" in response.text
+    assert "50,000 candidates/s exact" not in response.text
+
+
 def test_candidate_and_contributor_rendering_preserves_public_privacy(
     status_app, status_client
 ) -> None:

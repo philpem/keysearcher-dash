@@ -26,6 +26,7 @@ def test_administration_command_names_are_stable(app) -> None:
         "lease-expire",
         "node-list",
         "node-revoke",
+        "protocol-retention-prune",
         "validation-event-list",
     }
 

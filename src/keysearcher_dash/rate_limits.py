@@ -16,6 +16,8 @@ from dataclasses import dataclass
 
 from flask import Flask, Response, jsonify, request
 
+from keysearcher_dash.authorization import bearer_credential
+
 
 @dataclass
 class _Window:
@@ -91,10 +93,9 @@ def _limited_response(retry_after: int) -> Response:
 
 
 def _credential_subject() -> str | None:
-    authorization = request.headers.get("Authorization", "")
-    if not authorization.startswith("Bearer "):
+    credential = bearer_credential(request.headers.get("Authorization", ""))
+    if credential is None:
         return None
-    credential = authorization.removeprefix("Bearer ")
     return hashlib.sha256(credential.encode("utf-8")).hexdigest()
 
 

@@ -9,6 +9,7 @@ from keysearcher_dash.database import database
 from keysearcher_dash.models import (
     AdministrativeEvent,
 )
+from keysearcher_dash.protocol_retention import prune_protocol_records
 from keysearcher_dash.scheduler import expire_leases
 
 
@@ -40,12 +41,33 @@ def lease_expire() -> None:
     click.echo(f"expired {expired} assignment(s)")
 
 
+@click.command("protocol-retention-prune")
+@with_appcontext
+def protocol_retention_prune() -> None:
+    """Prune expired idempotency outcomes and coalesced security events."""
+
+    pruned = prune_protocol_records(
+        database.session,
+        now=current_app.config["TIME_PROVIDER"](),
+        idempotency_retention_days=current_app.config["IDEMPOTENCY_RETENTION_DAYS"],
+        security_event_retention_days=current_app.config[
+            "SECURITY_EVENT_RETENTION_DAYS"
+        ],
+    )
+    database.session.commit()
+    click.echo(
+        f"pruned {pruned.idempotency_records} idempotency record(s) and "
+        f"{pruned.security_events} security event(s)"
+    )
+
+
 def register_maintenance_commands(app: Flask) -> None:
     """Register this administration command group."""
 
     commands = (
         administrative_event_list,
         lease_expire,
+        protocol_retention_prune,
     )
     for command in commands:
         app.cli.add_command(command)

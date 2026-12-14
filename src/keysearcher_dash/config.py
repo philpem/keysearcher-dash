@@ -13,6 +13,9 @@ from pathlib import Path
 from typing import Any
 
 from keysearcher_dash.clock import utc_now
+from keysearcher_dash.work_sizing import MAX_CANDIDATES_PER_SECOND
+
+_SIGNED_BIGINT_MAX = (1 << 63) - 1
 
 
 class ConfigurationError(RuntimeError):
@@ -65,6 +68,19 @@ def _credential_pepper(environment: Mapping[str, str], deployment: str) -> bytes
     return pepper.encode("utf-8")
 
 
+def _positive_integer(environment: Mapping[str, str], name: str, default: int) -> int:
+    """Return one positive integer policy value from the environment."""
+
+    raw_value = environment.get(name, str(default)).strip()
+    try:
+        value = int(raw_value)
+    except ValueError as error:
+        raise ConfigurationError(f"{name} must be a positive integer") from error
+    if value <= 0:
+        raise ConfigurationError(f"{name} must be a positive integer")
+    return value
+
+
 def load_config(environment: Mapping[str, str] | None = None) -> dict[str, Any]:
     """Translate process environment into Flask configuration.
 
@@ -77,6 +93,37 @@ def load_config(environment: Mapping[str, str] | None = None) -> dict[str, Any]:
     if deployment not in {"development", "testing", "production"}:
         raise ConfigurationError(
             "KEYSEARCHER_DEPLOYMENT must be development, testing, or production"
+        )
+
+    maximum_effective_rate = _positive_integer(
+        values,
+        "KEYSEARCHER_MAX_EFFECTIVE_EXECUTOR_RATE",
+        100_000_000_000,
+    )
+    maximum_active_executors = _positive_integer(
+        values,
+        "KEYSEARCHER_MAX_ACTIVE_EXECUTORS",
+        4096,
+    )
+    maximum_node_executors = _positive_integer(
+        values,
+        "KEYSEARCHER_MAX_ACTIVE_EXECUTORS_PER_NODE",
+        64,
+    )
+    if maximum_effective_rate > MAX_CANDIDATES_PER_SECOND:
+        raise ConfigurationError(
+            "KEYSEARCHER_MAX_EFFECTIVE_EXECUTOR_RATE must not exceed the "
+            "protocol's complete-keyspace rate bound"
+        )
+    if maximum_node_executors > maximum_active_executors:
+        raise ConfigurationError(
+            "KEYSEARCHER_MAX_ACTIVE_EXECUTORS_PER_NODE must not exceed "
+            "KEYSEARCHER_MAX_ACTIVE_EXECUTORS"
+        )
+    if maximum_effective_rate * maximum_active_executors > _SIGNED_BIGINT_MAX:
+        raise ConfigurationError(
+            "the configured effective executor rate and active-executor limit "
+            "would overflow campaign rate accounting"
         )
 
     return {
@@ -96,6 +143,21 @@ def load_config(environment: Mapping[str, str] | None = None) -> dict[str, Any]:
         "WORKER_SOURCE_REQUESTS_PER_MINUTE": 600,
         "WORKER_CREDENTIAL_REQUESTS_PER_MINUTE": 180,
         "NODE_REGISTRATIONS_PER_HOUR": 10,
+        # The raw benchmark remains available for diagnostics. Scheduling and public
+        # accounting use this ceiling, so unusually fast systems receive shorter
+        # work and return for another assignment without threatening global sums.
+        "MAX_EFFECTIVE_EXECUTOR_RATE": maximum_effective_rate,
+        "MAX_ACTIVE_EXECUTORS": maximum_active_executors,
+        "MAX_ACTIVE_EXECUTORS_PER_NODE": maximum_node_executors,
+        "IDEMPOTENCY_RETENTION_DAYS": _positive_integer(
+            values, "KEYSEARCHER_IDEMPOTENCY_RETENTION_DAYS", 7
+        ),
+        "SECURITY_EVENT_RETENTION_DAYS": _positive_integer(
+            values, "KEYSEARCHER_SECURITY_EVENT_RETENTION_DAYS", 90
+        ),
+        "SECURITY_EVENT_COALESCE_SECONDS": _positive_integer(
+            values, "KEYSEARCHER_SECURITY_EVENT_COALESCE_SECONDS", 3600
+        ),
         "REFERENCE_LIBRARY_PATH": values.get(
             "KEYSEARCHER_REFERENCE_LIBRARY", str(_DEFAULT_REFERENCE_LIBRARY)
         ),

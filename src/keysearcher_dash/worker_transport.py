@@ -19,14 +19,15 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from keysearcher_dash.assignment_lifecycle import find_owned_assignment
+from keysearcher_dash.authorization import bearer_credential
 from keysearcher_dash.database import database
 from keysearcher_dash.models import (
     Assignment,
     Executor,
     IdempotencyRecord,
     Node,
-    SecurityEvent,
 )
+from keysearcher_dash.protocol_retention import record_security_event
 
 JsonObject = dict[str, Any]
 Mutation = Callable[[], tuple[JsonObject, int]]
@@ -132,9 +133,8 @@ def node_json(node: Node) -> JsonObject:
 def authenticate_node(node_id: uuid.UUID) -> Node | Response:
     """Authenticate a bearer secret without exposing whether the UUID exists."""
 
-    authorization = request.headers.get("Authorization", "")
-    scheme, separator, value = authorization.partition(" ")
-    if separator != " " or scheme.lower() != "bearer":
+    value = bearer_credential(request.headers.get("Authorization", ""))
+    if value is None:
         return problem(401, "invalid_node_credential", "Authentication required")
     try:
         supplied_digest = credential_digest(value)
@@ -176,15 +176,14 @@ def idempotent(scope: str, body: JsonObject, operation: Mutation) -> Response:
     if existing is not None:
         if not hmac.compare_digest(existing.request_digest, digest):
             worker_node = getattr(g, "worker_node", None)
-            database.session.add(
-                SecurityEvent(
-                    node_id=worker_node.id if worker_node is not None else None,
-                    event_type="idempotency_conflict",
-                    scope=scope,
-                    detail=json.dumps(
-                        {"idempotency_key": str(key)}, separators=(",", ":")
-                    ),
-                )
+            record_security_event(
+                database.session,
+                node_id=worker_node.id if worker_node is not None else None,
+                event_type="idempotency_conflict",
+                scope=scope,
+                detail=json.dumps({"idempotency_key": str(key)}, separators=(",", ":")),
+                now=current_app.config["TIME_PROVIDER"](),
+                coalesce_seconds=current_app.config["SECURITY_EVENT_COALESCE_SECONDS"],
             )
             database.session.commit()
             return problem(

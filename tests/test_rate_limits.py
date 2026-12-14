@@ -1,7 +1,7 @@
 """Deterministic worker-API abuse-limit tests."""
 
 from keysearcher_dash import create_app
-from keysearcher_dash.rate_limits import FixedWindowLimiter
+from keysearcher_dash.rate_limits import FixedWindowLimiter, _credential_subject
 
 
 class FixedMonotonicClock:
@@ -75,3 +75,17 @@ def test_new_subject_fails_closed_when_key_table_is_full() -> None:
 
     clock.value += 60
     assert limiter.acquire("worker", "second", 10, 60) is None
+
+
+def test_credential_subject_uses_case_insensitive_bearer_syntax(app) -> None:
+    """Authentication-equivalent schemes must share one credential throttle."""
+
+    subjects = []
+    for scheme in ("Bearer", "bearer", "BEARER"):
+        with app.test_request_context(
+            "/api/worker/v1/test",
+            headers={"Authorization": f"{scheme} credential"},
+        ):
+            subjects.append(_credential_subject())
+    assert subjects[0] is not None
+    assert subjects == [subjects[0], subjects[0], subjects[0]]
