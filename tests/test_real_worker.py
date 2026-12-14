@@ -216,6 +216,10 @@ def test_real_worker_and_false_negative_simulator(postgres_app, tmp_path: Path) 
         with postgres_app.app_context():
             executor = database.session.scalar(select(Executor))
             assert executor is not None
+            # A newly registered backend starts at generation zero. This is a
+            # valid wire value, not a missing identity; the real client must
+            # complete both diagnostics before any fingerprint change occurs.
+            assert executor.configuration_generation == 0
             executor_id = str(executor.id)
         trust = runner.invoke(args=["executor-trust", executor_id])
         assert trust.exit_code == 0, trust.output
@@ -252,6 +256,9 @@ def test_real_worker_and_false_negative_simulator(postgres_app, tmp_path: Path) 
         assert trusted_completion.outcome == "candidate_reported"
         assert work_unit.validation_state == "validated"
         assert campaign.validated_candidates == work_unit.candidate_count
+        assert {
+            result.configuration_generation for result in diagnostic_results
+        } == {0}
         trusted_diagnostics = [result for result in diagnostic_results if result.passed]
         failed_diagnostics = [
             result for result in diagnostic_results if not result.passed
