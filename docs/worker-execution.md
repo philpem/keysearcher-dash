@@ -299,20 +299,24 @@ Completed milestones are:
    an ELF dependency allow-list test.
 2. The protocol-v2 UART FPGA backend supports multiple explicitly named boards,
    independent executor state and capability validation. The client accepts
-   one to eight reported tiles with 64 lanes per tile and sizes each request
-   from the information response. This retains compatibility with the four-tile
-   development image and supports the seven-tile image without a separate
-   client build.
-3. The seven-tile build `0x00020002` and core client have been qualified
-   together on physical hardware. Runtime-selected SSE2/AVX2 recovery reduced
-   exact-key recovery on the two-core FPGA host to under one minute for the
-   456,533-candidate qualification fibre. Aggregate CPU admission excludes that
-   host from ordinary CPU work while retaining CPU verification for FPGA
-   matches. Server-issued positive and negative diagnostics both passed through
-   the production API. A bounded production test campaign then exercised work
-   allocation, FPGA search, host exact-key recovery, candidate submission,
-   trusted validation, campaign completion and disclosure.
-4. The published core ELF has been qualified with an NVIDIA GeForce RTX 4060
+   one to eight reported tiles with a positive lane count divided uniformly
+   between them, and sizes each request from the information response. Lane
+   geometry is an image capability rather than a client compile-time constant.
+3. FPGA build `0x00020008` is the retained protocol-v2 image. It reports five
+   tiles and 360 lanes, supports the read-only System Monitor telemetry command,
+   and has SHA-256
+   `a92977f5a03fa781cadf2ff029274ae475f25993ac732df965adfc41b00bcb2d`.
+   Hardware qualification covered positive and negative searches, boundary
+   fibres, partial masks, simultaneous matches, a 16,581,375-candidate search,
+   and 1,000 alternating repeated commands without retry. The exact client
+   package still requires its ordinary release-qualification report before a
+   beta hold can be removed.
+4. Builds `0x00020001` through `0x00020007` contain a repeated-command handshake
+   defect which can produce false-negative search results. They are quarantined,
+   removed from client releases and must not be used for distributed work. The
+   client repeats its fixed positive startup vector after other stateful checks
+   so this failure mode prevents executor registration.
+5. The published core ELF has been qualified with an NVIDIA GeForce RTX 4060
    and driver 580.196.07. Direct reference-equivalence tests passed, including
    boundary-fibre candidate reporting and 10,000-candidate full, scalar-fibre
    and word-bitsliced comparisons. The server issued both known-answer
@@ -323,12 +327,15 @@ Completed milestones are:
 
 The next implementation order is:
 
-1. Add HIP discovery and kernel equivalence tests on AMD hardware.
-2. Add SYCL/Level Zero discovery and kernel equivalence tests on Intel Arc Pro
-   hardware.
+1. Qualify the exact beta archive with FPGA build `0x00020008`.
+2. Add privacy-bounded field diagnostic bundles for failures on remotely owned
+   AMD and Intel systems.
 3. Build and smoke-test the multi-GPU AppImage with no loader environment
-   overrides.
-4. Add a PCI Express FPGA transport when suitable board and host interfaces are
+   overrides, including compile-tested HIP and SYCL providers in beta releases.
+4. Complete HIP discovery and kernel equivalence tests on AMD hardware and
+   SYCL/Level Zero equivalents on Intel hardware before calling either provider
+   hardware-qualified.
+5. Add a PCI Express FPGA transport when suitable board and host interfaces are
    available.
 
 Each provider milestone requires independent equivalence tests against the
