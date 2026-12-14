@@ -610,3 +610,71 @@ was then administratively completed with the verified report. It remains
 private and the known test key remains withheld. The ordinary public dashboard
 contained neither the campaign slug nor candidate bytes, while `/?test=true`
 returned the restricted-preview password form.
+
+## Rollback and restore-test repairs
+
+Pull request 43 changed rollback so it does not depend on the currently deployed
+application being able to start. The rollback path still serialises deployment,
+pulls the selected immutable image, waits for PostgreSQL, creates a local dump
+and checksum, uploads an encrypted Backblaze B2 snapshot, starts the selected
+image, verifies readiness and only then updates image bookkeeping. Application-
+dependent protocol-retention maintenance and old-image migrations are skipped
+only during rollback. Master merge `c5226b0` deployed successfully and closed
+issue 41.
+
+A fresh backup produced B2 snapshot `3bb6ecfc`, but its restore test exposed a
+separate race: `pg_isready` could succeed before the requested
+`keysearcher_restore` database existed. Pull request 44 changed the gate to run
+`SELECT 1` against that exact database. Master merge `8d31bbc` deployed
+successfully. A subsequent snapshot, `7152d177`, restored successfully with
+four campaigns, 12 nodes, 22 work units, four candidate reports and 22
+validation events. At that point the 24 GiB root filesystem had 11 GiB free;
+the 1 GiB Droplet had 340 MiB available and no swap.
+
+## Client beta.5 artifact qualification checkpoint
+
+Client revision `d349b5e57f7ae92bc03dc84b5ce290225fcf8530` was tagged and
+published as prerelease `v0.8.0-beta.5`. Workflow `49342129982` built both the
+CPU/FPGA/NVIDIA core archive and the AMD/Intel beta AppImage. The attached core
+archive exactly matched the independently tested archive and had SHA-256
+`7f14af366f6ee248968f7d36cbcb22a3cfdb9e7dd3c2d3e4cc245553eff2788f`.
+
+Artifact-bound CPU, CUDA and FPGA reports were attached to the release. CPU
+covered SSE2 and AVX2 with one and four threads; CUDA ran for 600 seconds on the
+RTX 4060; FPGA ran for 604 seconds against protocol-v3 build `0002000B`. The
+prerelease was deliberately not promoted: durable HTTP outage recovery is a
+client release blocker, and rebuilding the archive changes the digest to which
+these reports are bound.
+
+## Lazy permuted production traversal
+
+Pull request 45 replaced eager traversal materialisation with schedule version
+2. The server derives a fixed number of contiguous canonical ranges directly
+from their indices and uses a seeded, bijective Feistel permutation to select
+their allocation order. Workers still search ordinary contiguous ranges. The
+complete recovery interval produces 720,576 traversal ranges at the configured
+100-billion-candidate target without creating any `campaign_shard` rows.
+Already-active version-1 campaigns retain their stored-row allocation path;
+obsolete version-1 drafts are rejected at activation.
+
+Local verification passed 137 PostgreSQL-backed tests with two intentional
+skips and one staging rehearsal deselected. Pull-request CI and master workflow
+`49349916680` passed lint, formatting, dependency audit, migration drift, tests,
+container construction, immutable publication and automatic deployment. The
+deployed image is
+`ghcr.io/philpem/keysearcher-dash@sha256:ebcd6165c3eecf98a167dd9c334e6000783930d1caf956dfc406b108977f2fb8`.
+An independent public readiness request returned `200` with
+`{"status":"ok"}`.
+
+The inactive sequential draft `cmd05-recovery`
+(`e7f3ce75-fe03-4b5d-a48c-075688ea73ab`) was cancelled. It had allocated and
+validated zero candidates. A private inactive replacement,
+`cmd05-recovery-v2` (`d0f29f6c-056a-4ef1-b5f9-b7bc12465f27`), was created with
+target `a0860c284e94b9b6`, canonical interval `[0, 34158804736)`, exactly
+`72057594037927936` candidates, 900-second work targets, permuted traversal,
+schedule version 2 and a 100-billion-candidate traversal-range target. It
+remains a draft with no seed or schedule hash and zero allocation. The four
+completed private test campaigns were retained as audit evidence rather than
+deleted. Do not activate the recovery draft until the target bytes are checked
+against independent original evidence and the client outage-recovery release
+gate is resolved.
