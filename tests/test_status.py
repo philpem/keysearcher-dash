@@ -19,7 +19,7 @@ from keysearcher_dash.models import (
     WorkUnit,
 )
 from keysearcher_dash.reference import reference_verifier
-from keysearcher_dash.status import _human_rate, _redacted_node_id
+from keysearcher_dash.status import _human_rate, _megahash_rate, _redacted_node_id
 
 NOW = dt.datetime(2026, 12, 14, 12, tzinfo=dt.UTC)
 
@@ -81,13 +81,16 @@ def _executor(
     measured_rate: int | None,
     public_name: str | None = None,
     node_id: uuid.UUID | None = None,
+    node: Node | None = None,
+    trusted: bool = False,
 ) -> Executor:
-    node = Node(
-        id=node_id or uuid.uuid4(),
-        credential_digest=bytes(32),
-        public_name=public_name,
-        registered_at=NOW,
-    )
+    if node is None:
+        node = Node(
+            id=node_id or uuid.uuid4(),
+            credential_digest=bytes(32),
+            public_name=public_name,
+            registered_at=NOW,
+        )
     executor = Executor(
         id=uuid.uuid4(),
         node=node,
@@ -96,6 +99,7 @@ def _executor(
         backend_version=f"{backend_kind}-private-build",
         configuration_fingerprint=f"{backend_kind}-private-configuration",
         measured_rate=measured_rate,
+        trusted=trusted,
         registered_at=NOW,
         last_seen_at=NOW,
     )
@@ -148,6 +152,7 @@ def test_rate_formatter_is_compact_but_does_not_own_exact_display() -> None:
     assert _human_rate(875) == "875 candidates/s"
     assert _human_rate(850_000) == "850 thousand candidates/s"
     assert _human_rate(35_730_092) == "35.7 million candidates/s"
+    assert _megahash_rate(35_730_092) == "35.73 MH/s"
 
 
 def test_no_campaign_and_empty_campaign_are_complete_pages(
@@ -386,6 +391,12 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
             measured_rate=10_000,
             public_name="Project CPU",
             node_id=named_node_id,
+            trusted=True,
+        )
+        contributor_gpu = _executor(
+            backend_kind="cuda",
+            measured_rate=20_000_000,
+            node=contributor.node,
         )
         anonymous_contributor = _executor(
             backend_kind="cuda",
@@ -398,6 +409,7 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
             public_name="Registered but hidden",
         )
         first_assignment = _assignment(campaign, contributor, 0, state="completed")
+        gpu_assignment = _assignment(campaign, contributor_gpu, 3, state="completed")
         second_assignment = _assignment(
             campaign, anonymous_contributor, 1, state="completed"
         )
@@ -414,6 +426,14 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
                 ),
                 CompletionResult(
                     assignment=second_assignment,
+                    outcome="not_found",
+                    candidates_tested=1_234_567,
+                    elapsed_ms=10_000,
+                    accepted=True,
+                    validated_at=NOW,
+                ),
+                CompletionResult(
+                    assignment=gpu_assignment,
                     outcome="not_found",
                     candidates_tested=1_234_567,
                     elapsed_ms=10_000,
@@ -437,6 +457,11 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
     assert "Details remain private until the planned disclosure" in withheld.text
     assert withheld_key.hex() not in withheld.text
     assert "Project CPU" in withheld.text
+    assert "CPU + GPU (CUDA)" in withheld.text
+    assert "20.01 MH/s" in withheld.text
+    assert "Trusted node" in withheld.text
+    assert "executor trusted by an administrator" in withheld.text
+    assert withheld.text.count('class="trusted-node-marker"') == 1
     assert "aaaaaaaa…eeee" in withheld.text
     assert "Registered but hidden" not in withheld.text
     assert str(named_node_id) not in withheld.text
