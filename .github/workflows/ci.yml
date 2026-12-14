@@ -5,6 +5,9 @@ on:
     branches:
       - master
   pull_request:
+  schedule:
+    - cron: "30 4 * * 0"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -97,6 +100,9 @@ jobs:
         env:
           KEYSEARCHER_WORKER_BINARY: ${{ github.workspace }}/vendor/keysearcher/build/keysearcher_worker
         run: uv run pytest
+      - name: Run bounded concurrency verification
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: uv run pytest -m load
       - name: Build container
         run: docker build --tag keysearcher-dash:test .
 

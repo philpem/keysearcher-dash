@@ -38,6 +38,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "422":
           $ref: "#/components/responses/InvalidRequest"
+        "429":
+          $ref: "#/components/responses/RateLimited"
   /nodes/{node_id}:
     get:
       operationId: getNode
@@ -57,6 +59,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
   /nodes/{node_id}/executors/{executor_id}:
     put:
       operationId: registerExecutor
@@ -92,6 +96,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "422":
           $ref: "#/components/responses/InvalidRequest"
+        "429":
+          $ref: "#/components/responses/RateLimited"
   /nodes/{node_id}/executors/{executor_id}/benchmark:
     post:
       operationId: reportBenchmark
@@ -121,6 +127,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/InvalidRequest"
+        "429":
+          $ref: "#/components/responses/RateLimited"
   /nodes/{node_id}/executors/{executor_id}/work:
     post:
       operationId: requestWork
@@ -159,6 +167,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "422":
           $ref: "#/components/responses/InvalidRequest"
+        "429":
+          $ref: "#/components/responses/RateLimited"
   /nodes/{node_id}/executors/{executor_id}/diagnostics/{diagnostic_id}:
     post:
       operationId: completeDiagnostic
@@ -197,6 +207,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "422":
           $ref: "#/components/responses/InvalidRequest"
+        "429":
+          $ref: "#/components/responses/RateLimited"
   /nodes/{node_id}/assignments/{assignment_id}:
     get:
       operationId: getAssignment
@@ -217,6 +229,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
   /nodes/{node_id}/assignments/{assignment_id}/heartbeat:
     post:
       operationId: heartbeatAssignment
@@ -248,6 +262,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "422":
           $ref: "#/components/responses/InvalidRequest"
+        "429":
+          $ref: "#/components/responses/RateLimited"
   /nodes/{node_id}/assignments/{assignment_id}/candidates:
     post:
       operationId: reportCandidate
@@ -285,6 +301,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "422":
           $ref: "#/components/responses/InvalidRequest"
+        "429":
+          $ref: "#/components/responses/RateLimited"
   /nodes/{node_id}/assignments/{assignment_id}/completion:
     post:
       operationId: completeAssignment
@@ -322,6 +340,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "422":
           $ref: "#/components/responses/InvalidRequest"
+        "429":
+          $ref: "#/components/responses/RateLimited"
 components:
   securitySchemes:
     nodeBearer:
@@ -727,6 +747,18 @@ components:
             $ref: "#/components/schemas/Problem"
     NotFound:
       description: Resource does not exist or is not visible to this principal
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    RateLimited:
+      description: The source address or worker credential exceeded its request budget
+      headers:
+        Retry-After:
+          description: Whole seconds until the current fixed window expires
+          schema:
+            type: integer
+            minimum: 1
       content:
         application/problem+json:
           schema:

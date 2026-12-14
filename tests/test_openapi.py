@@ -28,3 +28,8 @@ def test_worker_v1_is_valid_openapi() -> None:
         "backend_kind",
         "worker_version",
     ]
+    assert all(
+        "429" in operation["responses"]
+        for path in specification["paths"].values()
+        for operation in path.values()
+    )
