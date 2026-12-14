@@ -3,6 +3,22 @@
 # This local copy is a recovery input, not a substitute for off-host storage.
 set -eu
 
+run_application_maintenance=true
+case "$#" in
+    0) ;;
+    1)
+        if [ "$1" != "--skip-application-maintenance" ]; then
+            echo "usage: backup.sh [--skip-application-maintenance]" >&2
+            exit 2
+        fi
+        run_application_maintenance=false
+        ;;
+    *)
+        echo "usage: backup.sh [--skip-application-maintenance]" >&2
+        exit 2
+        ;;
+esac
+
 deployment_dir=${KEYSEARCHER_DEPLOY_DIR:-/srv/keysearcher}
 backup_dir=${KEYSEARCHER_BACKUP_DIR:-/srv/keysearcher/backups}
 compose_file="$deployment_dir/compose.production.yaml"
@@ -75,20 +91,26 @@ docker compose --profile maintenance --env-file "$environment_file" \
     --keep-daily 14 --keep-weekly 8 \
     --keep-monthly 12 --prune
 
-# Prune the live protocol bookkeeping only after an encrypted off-host snapshot
-# succeeds. The snapshot therefore remains available if retention policy or an
-# operator error removes more live data than expected. During the deployment that
-# first introduces this command, the backup still runs inside the previous image;
-# feature detection preserves that rolling-upgrade boundary. A failed inspection
-# is still fatal; only a healthy older application may omit the command.
-if ! command_list=$("$deployment_dir/deploy/admin.sh" --help); then
-    echo "backup: could not inspect running application commands" >&2
-    exit 1
-fi
-if printf '%s\n' "$command_list" | grep -q '^  protocol-retention-prune '; then
-    "$deployment_dir/deploy/admin.sh" protocol-retention-prune
+# Prune live protocol bookkeeping only after an encrypted off-host snapshot
+# succeeds. Rollback deliberately skips this application-dependent maintenance:
+# its purpose is to recover when the current application cannot start. The next
+# scheduled backup or deployment performs the deferred prune after service is
+# healthy again.
+if [ "$run_application_maintenance" = false ]; then
+    echo "backup: skipping application maintenance for rollback"
 else
-    echo "backup: running image has no protocol retention command; skipping prune"
+    # During the deployment that first introduces this command, the backup still
+    # runs inside the previous image. Feature detection preserves that rolling-
+    # upgrade boundary. A failed inspection remains fatal for normal backups.
+    if ! command_list=$("$deployment_dir/deploy/admin.sh" --help); then
+        echo "backup: could not inspect running application commands" >&2
+        exit 1
+    fi
+    if printf '%s\n' "$command_list" | grep -q '^  protocol-retention-prune '; then
+        "$deployment_dir/deploy/admin.sh" protocol-retention-prune
+    else
+        echo "backup: running image has no protocol retention command; skipping prune"
+    fi
 fi
 
 find "$backup_dir" -type f -name 'keysearcher-*.sql.gz*' \

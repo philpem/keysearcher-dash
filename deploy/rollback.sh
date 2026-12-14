@@ -11,4 +11,4 @@ fi
 
 previous_image=$(cat "$previous_file")
 echo "rollback: deploying previously healthy image $previous_image"
-exec "$deployment_dir/deploy/deploy.sh" "$previous_image"
+exec "$deployment_dir/deploy/deploy.sh" --rollback "$previous_image"

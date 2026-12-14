@@ -409,9 +409,13 @@ To roll back application code to the previously healthy image:
 ```
 
 Rollback does not restore the database. Migrations must remain backwards
-compatible for the rollback window. If readiness fails, inspect `docker compose
-logs app` and `docker compose logs proxy`; do not restore a database merely for an
-application failure.
+compatible for the rollback window. Rollback still creates and uploads a fresh
+database backup, but skips protocol-retention maintenance because the current
+application may be unable to start. It also leaves the current schema unchanged
+instead of running migration code from the older image. The next scheduled
+backup performs the deferred maintenance after service is healthy. If readiness
+fails, inspect `docker compose logs app` and `docker compose logs proxy`; do not
+restore a database merely for an application failure.
 
 ## 7. Backup and recovery gate
 
