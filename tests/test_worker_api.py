@@ -444,7 +444,7 @@ def test_trusted_cpu_vertical_slice_and_candidate_privacy(postgres_app) -> None:
         headers=_idempotency(auth),
     )
     assert executor.status_code == 201
-    _assert_dashboard_summary(client.get("/"), "Contributing nodes", 0)
+    _assert_dashboard_summary(client.get("/stats"), "Contributing nodes", 0)
 
     trusted = runner.invoke(args=["executor-trust", executor_id])
     assert trusted.exit_code == 0, trusted.output
@@ -465,7 +465,13 @@ def test_trusted_cpu_vertical_slice_and_candidate_privacy(postgres_app) -> None:
     assignment = work.json["assignment"]
     assert assignment["first_group"] == KNOWN_GROUP
     assert assignment["end_group"] == KNOWN_GROUP + 1
-    working_page = client.get("/")
+    with postgres_app.app_context():
+        campaign_record = database.session.scalar(
+            select(Campaign).where(Campaign.slug == "known-key")
+        )
+        assert campaign_record is not None
+        assert campaign_record.peak_search_rate == 1_000_000
+    working_page = client.get("/stats")
     _assert_dashboard_summary(working_page, "Active executors", 1)
     _assert_dashboard_summary(working_page, "Contributing nodes", 0)
     assert b"Historical peak: 1" in working_page.data
@@ -504,7 +510,7 @@ def test_trusted_cpu_vertical_slice_and_candidate_privacy(postgres_app) -> None:
             1_000_000, assignment["candidate_count"], 5_000
         )
 
-    page = client.get("/")
+    page = client.get("/stats")
     _assert_dashboard_summary(page, "Contributing nodes", 1)
     _assert_dashboard_summary(page, "Active executors", 0)
     assert b"Historical peak: 1" in page.data
@@ -528,7 +534,7 @@ def test_trusted_cpu_vertical_slice_and_candidate_privacy(postgres_app) -> None:
         args=["campaign-complete", "known-key", candidate_report_id]
     )
     assert completion_decision.exit_code == 0, completion_decision.output
-    completed_page = client.get("/")
+    completed_page = client.get("/stats")
     assert b'state-completed">completed' in completed_page.data
     assert b"Details remain private until the planned disclosure" in completed_page.data
     assert KNOWN_CANDIDATE.encode() not in completed_page.data
@@ -541,7 +547,7 @@ def test_trusted_cpu_vertical_slice_and_candidate_privacy(postgres_app) -> None:
 
     disclosure = runner.invoke(args=["candidate-disclose", candidate_report_id])
     assert disclosure.exit_code == 0, disclosure.output
-    assert KNOWN_CANDIDATE.encode() in client.get("/").data
+    assert KNOWN_CANDIDATE.encode() in client.get("/stats").data
     repeated_disclosure = runner.invoke(
         args=["candidate-disclose", candidate_report_id]
     )
@@ -677,7 +683,7 @@ def test_concurrent_work_requests_allocate_disjoint_intervals(postgres_app) -> N
         assert campaign is not None
         assert campaign.peak_active_workers == 2
     with postgres_app.test_client() as client:
-        page = client.get("/")
+        page = client.get("/stats")
         _assert_dashboard_summary(page, "Active executors", 2)
         _assert_dashboard_summary(page, "Contributing nodes", 0)
         assert b"Historical peak: 2" in page.data

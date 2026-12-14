@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+
+{% block title %}CMD05 distributed key search{% endblock %}
+
+{% block header %}
+<header class="site-hero border-bottom">
+  <div class="container py-4">
+    <div class="d-flex flex-row flex-wrap align-items-end justify-content-between gap-3 mb-4">
+      <div>
+        <p class="eyebrow mb-1">Distributed key recovery</p>
+        <h1 class="display-5 fw-semibold mb-0">CMD05 distributed key search</h1>
+      </div>
+      {% if overview %}
+      <span class="campaign-state campaign-state-{{ overview.campaign.state }}">{{ overview.campaign.state }}</span>
+      {% endif %}
+    </div>
+
+    <dl class="row g-3 headline-stats mb-0">
+      <div class="col-4">
+        <div class="headline-stat h-100">
+          <dt>Percent complete</dt>
+          <dd>{% if overview %}{{ "%.2f"|format(overview.progress_percent) }}%{% else %}—{% endif %}</dd>
+        </div>
+      </div>
+      <div class="col-4">
+        <div class="headline-stat h-100">
+          <dt>Current rate</dt>
+          <dd>
+            {% if overview and overview.active_search.estimated_candidates_per_second %}
+            {{ human_rate(overview.active_search.estimated_candidates_per_second) }}
+            {% elif overview and overview.active_search.executor_count %}
+            Unavailable
+            {% elif overview %}
+            0 candidates/s
+            {% else %}
+            —
+            {% endif %}
+          </dd>
+        </div>
+      </div>
+      <div class="col-4">
+        <div class="headline-stat h-100">
+          <dt>Highest ever rate</dt>
+          <dd>
+            {% if overview and overview.campaign.peak_search_rate %}
+            {{ human_rate(overview.campaign.peak_search_rate) }}
+            {% else %}
+            Unavailable
+            {% endif %}
+          </dd>
+        </div>
+      </div>
+    </dl>
+  </div>
+</header>
+{% endblock %}
+
+{% block content %}
+<section class="mb-5" aria-labelledby="project-heading">
+  <p class="eyebrow mb-2">The project</p>
+  <h2 id="project-heading" class="mb-3">Searching a recovered cryptographic keyspace</h2>
+  <p class="fs-5 text-secondary">CMD05 is a nonlinear transformation recovered through the hacktv conditional-access research effort. This project is searching its canonical keyspace for a key matching the recovery target.</p>
+  <p>The control plane divides the search into complete, non-overlapping fibre ranges and leases them to participating computers. Every accepted result contributes to validated coverage, and candidate keys are checked independently before disclosure.</p>
+</section>
+
+<section class="mb-5" aria-labelledby="method-heading">
+  <p class="eyebrow mb-2">How it works</p>
+  <h2 id="method-heading" class="mb-4">One search, many kinds of hardware</h2>
+  <div class="row g-4">
+    <div class="col-md-4">
+      <article class="card h-100">
+        <div class="card-body">
+          <h3 class="h5 card-title">Divide</h3>
+          <p class="card-text text-secondary">The server allocates exact ranges and retains durable progress, so interrupted workers can resume safely.</p>
+        </div>
+      </article>
+    </div>
+    <div class="col-md-4">
+      <article class="card h-100">
+        <div class="card-body">
+          <h3 class="h5 card-title">Compute</h3>
+          <p class="card-text text-secondary">Workers can use ordinary x86-64 CPUs, supported NVIDIA GPUs, or qualified FPGA hardware.</p>
+        </div>
+      </article>
+    </div>
+    <div class="col-md-4">
+      <article class="card h-100">
+        <div class="card-body">
+          <h3 class="h5 card-title">Validate</h3>
+          <p class="card-text text-secondary">Known-answer diagnostics, duplicate work, audits, and trusted reruns protect the final coverage record.</p>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="callout rounded-3 p-4 p-lg-5" aria-labelledby="participate-heading">
+  <div class="row align-items-center g-3">
+    <div class="col-lg">
+      <p class="eyebrow mb-2">Contribute</p>
+      <h2 id="participate-heading" class="mb-2">Put spare compute time to work</h2>
+      <p class="text-secondary mb-0">The worker keeps a durable local identity and can run at idle priority alongside normal desktop workloads.</p>
+    </div>
+    <div class="col-lg-auto">
+      <a class="btn btn-accent btn-lg" href="{{ url_for('status.join_project') }}">Join the search</a>
+    </div>
+  </div>
+</section>
+{% endblock %}

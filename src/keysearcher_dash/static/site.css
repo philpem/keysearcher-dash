@@ -1,0 +1,246 @@
+/*
+ * Project-specific colour and identity layered over vendored Bootstrap 5.3.
+ * Bootstrap owns layout, spacing, responsive breakpoints and core components.
+ */
+
+:root,
+[data-bs-theme="dark"] {
+  --site-background: #07111f;
+  --site-surface: #101d2e;
+  --site-surface-raised: #17273b;
+  --site-border: #29415c;
+  --site-text: #edf4fb;
+  --site-muted: #aabbd0;
+  --site-accent: #61d6c3;
+  --site-accent-strong: #8de8da;
+  --bs-body-bg: var(--site-background);
+  --bs-body-color: var(--site-text);
+  --bs-body-color-rgb: 237, 244, 251;
+  --bs-secondary-color: var(--site-muted);
+  --bs-secondary-color-rgb: 170, 187, 208;
+  --bs-border-color: var(--site-border);
+  --bs-card-bg: var(--site-surface);
+  --bs-card-border-color: var(--site-border);
+  --bs-link-color: var(--site-accent-strong);
+  --bs-link-hover-color: #b7f3e9;
+  --bs-link-color-rgb: 141, 232, 218;
+  --bs-link-hover-color-rgb: 183, 243, 233;
+}
+
+body {
+  min-height: 100vh;
+  background: var(--site-background);
+}
+
+.site-nav {
+  background: #091522;
+}
+
+.navbar-brand {
+  color: var(--site-text);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.navbar-brand:focus,
+.navbar-brand:hover {
+  color: var(--site-accent-strong);
+}
+
+.nav-pills {
+  gap: 0.25rem;
+  scrollbar-width: thin;
+}
+
+.nav-pills .nav-link {
+  color: var(--site-muted);
+  white-space: nowrap;
+}
+
+.nav-pills .nav-link:focus,
+.nav-pills .nav-link:hover {
+  color: var(--site-text);
+  background: var(--site-surface-raised);
+}
+
+.nav-pills .nav-link.active {
+  color: var(--site-background);
+  background: var(--site-accent);
+}
+
+.site-hero,
+.page-header {
+  background: linear-gradient(135deg, #0d2235 0%, var(--site-background) 72%);
+}
+
+.eyebrow {
+  color: var(--site-accent);
+  font-size: 0.78rem;
+  font-weight: 750;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+}
+
+.campaign-state {
+  padding: 0.35rem 0.75rem;
+  border: 1px solid var(--site-border);
+  border-radius: var(--bs-border-radius-pill);
+  background: var(--site-surface);
+  color: var(--site-muted);
+  font-size: 0.78rem;
+  font-weight: 750;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.campaign-state-active,
+.campaign-state-completed {
+  border-color: var(--site-accent);
+  color: var(--site-accent-strong);
+}
+
+.headline-stat {
+  padding-left: 1rem;
+  border-left: 3px solid var(--site-accent);
+}
+
+.headline-stat dt,
+.summary-grid dt,
+.backend-rates dt {
+  color: var(--site-muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.headline-stat dd {
+  margin: 0.25rem 0 0;
+  color: var(--site-text);
+  font-size: clamp(1.1rem, 2.5vw, 1.45rem);
+  font-weight: 700;
+}
+
+.card,
+.callout {
+  border-color: var(--site-border);
+  background: var(--site-surface);
+}
+
+.callout {
+  border: 1px solid var(--site-border);
+}
+
+.btn-accent {
+  border-color: var(--site-accent);
+  background: var(--site-accent);
+  color: var(--site-background);
+  font-weight: 700;
+}
+
+.btn-accent:focus,
+.btn-accent:hover {
+  border-color: var(--site-accent-strong);
+  background: var(--site-accent-strong);
+  color: var(--site-background);
+}
+
+.text-accent {
+  color: var(--site-accent-strong);
+}
+
+.campaign-progress {
+  display: block;
+  width: 100%;
+  height: 0.85rem;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--bs-border-radius-pill);
+  background: var(--site-surface-raised);
+  color: var(--site-accent);
+}
+
+.campaign-progress::-webkit-progress-bar {
+  background: var(--site-surface-raised);
+}
+
+.campaign-progress::-webkit-progress-value {
+  background: var(--site-accent);
+}
+
+.campaign-progress::-moz-progress-bar {
+  background: var(--site-accent);
+}
+
+.summary-grid dd {
+  margin: 0.4rem 0 0;
+}
+
+.summary-grid dd strong,
+.summary-grid dd span {
+  display: block;
+}
+
+.summary-grid dd strong {
+  font-size: 1.15rem;
+}
+
+.summary-grid dd span,
+.backend-rates dd span {
+  margin-top: 0.2rem;
+  color: var(--site-muted);
+  font-size: 0.88rem;
+}
+
+.backend-rates dd {
+  margin-bottom: 0;
+}
+
+.command-block,
+.candidate-code {
+  border: 1px solid var(--site-border);
+  background: #050c16;
+  color: var(--site-accent-strong);
+}
+
+.command-block {
+  overflow-x: auto;
+}
+
+.candidate-code {
+  display: inline-block;
+  padding: 0.45rem 0.65rem;
+  border-radius: var(--bs-border-radius-sm);
+}
+
+.table-dark {
+  --bs-table-bg: var(--site-surface);
+  --bs-table-border-color: var(--site-border);
+  --bs-table-hover-bg: var(--site-surface-raised);
+}
+
+.table-responsive:focus-visible {
+  outline: 3px solid var(--site-accent);
+  outline-offset: 3px;
+}
+
+footer {
+  background: #091522;
+}
+
+@media (max-width: 575.98px) {
+  .headline-stat {
+    padding-left: 0.55rem;
+  }
+
+  .headline-stat dt {
+    font-size: 0.66rem;
+    letter-spacing: 0.02em;
+  }
+
+  .headline-stat dd {
+    font-size: 0.95rem;
+  }
+}

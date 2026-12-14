@@ -57,6 +57,16 @@ class ActiveSearchStatus:
     backend_rates: tuple[BackendRate, ...]
 
 
+@dataclass(frozen=True)
+class CampaignOverview:
+    """Campaign aggregates shared by the home and detailed statistics pages."""
+
+    campaign: Campaign
+    total_candidates: int
+    progress_percent: float
+    active_search: ActiveSearchStatus
+
+
 def _redacted_node_id(node_id: uuid.UUID) -> str:
     text = str(node_id)
     return f"{text[:8]}…{text[-4:]}"
@@ -164,28 +174,70 @@ def _human_rate(candidates_per_second: int) -> str:
     return f"{candidates_per_second:,} candidates/s"
 
 
-@status_blueprint.get("/")
-def campaign_status() -> ResponseReturnValue:
-    """Render the active campaign, or the most recently created campaign."""
+def _selected_campaign() -> Campaign | None:
+    """Return the active campaign, falling back to the most recent campaign."""
 
-    campaign = database.session.scalar(
+    return database.session.scalar(
         select(Campaign)
         .order_by((Campaign.state == "active").desc(), Campaign.created_at.desc())
         .limit(1)
     )
-    if campaign is None:
-        return (
-            render_template(
-                "status.html",
-                campaign=None,
-                format_count=_format_count,
-                human_rate=_human_rate,
-            ),
-            404,
-        )
 
-    now = current_app.config["TIME_PROVIDER"]()
-    total = reference_verifier.candidate_count(campaign.first_group, campaign.end_group)
+
+def _campaign_overview(campaign: Campaign) -> CampaignOverview:
+    """Build the small aggregate shared by every public page header."""
+
+    total_candidates = reference_verifier.candidate_count(
+        campaign.first_group, campaign.end_group
+    )
+    return CampaignOverview(
+        campaign=campaign,
+        total_candidates=total_candidates,
+        progress_percent=100.0 * campaign.validated_candidates / total_candidates,
+        active_search=_active_search_status(
+            campaign.id,
+            current_app.config["TIME_PROVIDER"](),
+        ),
+    )
+
+
+def _page_context(overview: CampaignOverview | None) -> dict[str, object]:
+    """Return common presentation helpers and headline campaign figures."""
+
+    return {
+        "overview": overview,
+        "format_count": _format_count,
+        "human_rate": _human_rate,
+    }
+
+
+@status_blueprint.get("/")
+def home() -> ResponseReturnValue:
+    """Render project context with the current campaign headline figures."""
+
+    campaign = _selected_campaign()
+    overview = _campaign_overview(campaign) if campaign is not None else None
+    return render_template("home.html", **_page_context(overview))
+
+
+@status_blueprint.get("/join")
+def join_project() -> ResponseReturnValue:
+    """Render public worker installation and participation guidance."""
+
+    campaign = _selected_campaign()
+    overview = _campaign_overview(campaign) if campaign is not None else None
+    return render_template("join.html", **_page_context(overview))
+
+
+@status_blueprint.get("/stats")
+def campaign_stats() -> ResponseReturnValue:
+    """Render detailed disclosure-safe campaign and contributor statistics."""
+
+    campaign = _selected_campaign()
+    if campaign is None:
+        return render_template("stats.html", **_page_context(None))
+
+    overview = _campaign_overview(campaign)
     verified_candidates = database.session.execute(
         select(CandidateReport.candidate_key, CandidateReport.disclosed_at)
         .join(Assignment, CandidateReport.assignment_id == Assignment.id)
@@ -201,18 +253,11 @@ def campaign_status() -> ResponseReturnValue:
         for candidate_key, disclosed_at in verified_candidates
         if disclosed_at is not None
     ]
-    active_search = _active_search_status(campaign.id, now)
     contributors = _contributors(campaign.id)
     return render_template(
-        "status.html",
-        campaign=campaign,
-        total=total,
-        progress=100.0 * campaign.validated_candidates / total,
+        "stats.html",
+        **_page_context(overview),
         verified_candidate_count=len(verified_candidates),
         disclosed_candidates=disclosed_candidates,
-        active_search=active_search,
-        peak_active_workers=campaign.peak_active_workers,
         contributors=contributors,
-        format_count=_format_count,
-        human_rate=_human_rate,
     )

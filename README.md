@@ -7,11 +7,12 @@ durable lease recovery, immutable traversal schedules, private server-side
 candidate verification, trusted completion accounting and a disclosure-safe
 public status page.
 
-The public page shows exact validated progress, current and historical-peak
-active executors, and accepted contributor effort. A node is omitted until its
-first accepted result. Opt-in public names are displayed when configured;
-otherwise only the first eight and last four characters of its UUID are shown.
-Candidate key bytes remain withheld.
+The public site introduces the project, explains how to join and provides exact
+validated progress, current and historical-peak search rates, active executors,
+and accepted contributor effort. A node is omitted until its first accepted
+result. Opt-in public names are displayed when configured; otherwise only the
+first eight and last four characters of its UUID are shown. Candidate key bytes
+remain withheld.
 
 Administration uses explicit, audited Flask CLI commands over SSH. The browser
 surface is public and read-only, avoiding a second administrator authentication
@@ -58,9 +59,9 @@ The development database password is intentionally local-only. Production must
 provide independent generated secrets and must never use values from
 `compose.yaml`.
 
-While both repositories are private, CI obtains `vendor/keysearcher` through the
-dedicated read-only `KEYSEARCHER_SUBMODULE_DEPLOY_KEY` repository secret. The
-production host receives only the completed image and never receives this key.
+CI checks out the pinned public `vendor/keysearcher` revision while building the
+reference verifier and interoperability worker. The production host receives
+only the completed dashboard image.
 
 ## Verification
 

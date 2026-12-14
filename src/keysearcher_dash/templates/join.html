@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+
+{% block title %}Join the CMD05 key search{% endblock %}
+
+{% block header %}
+<header class="page-header border-bottom">
+  <div class="container py-4">
+    <p class="eyebrow mb-1">Contribute</p>
+    <h1 class="h2 mb-0">Join the search</h1>
+  </div>
+</header>
+{% endblock %}
+
+{% block content %}
+<section class="mb-5" aria-labelledby="requirements-heading">
+  <h2 id="requirements-heading" class="h3 mb-3">What you need</h2>
+  <p>The current release candidate supports Linux on x86-64. It automatically selects a suitable CPU backend and can also discover supported NVIDIA GPUs. Worker state contains a private bearer credential, so its directory must remain readable only by your account.</p>
+  <p>Start with the <a href="https://github.com/philpem/keysearcher/releases">available release candidates</a>, or <a href="https://github.com/philpem/keysearcher">build the worker from source</a>.</p>
+</section>
+
+<section class="mb-5" aria-labelledby="run-heading">
+  <h2 id="run-heading" class="h3 mb-3">Run a CPU worker</h2>
+  <p>Create a private state directory, then choose a thread count that leaves the machine comfortable for its usual work.</p>
+  <pre class="command-block rounded-3 p-3"><code>mkdir -m 700 "$HOME/.local/state/keysearcher/node"
+./keysearcher_worker \
+  --server https://keysearcher.philpem.me.uk \
+  --state-dir "$HOME/.local/state/keysearcher/node" \
+  --cpu-threads 4 --cpu-priority idle</code></pre>
+  <p class="text-secondary">The worker performs local and server-issued diagnostics before receiving campaign work. Assignment checkpoints and pending network operations survive restarts.</p>
+</section>
+
+<section class="mb-5" aria-labelledby="hardware-heading">
+  <h2 id="hardware-heading" class="h3 mb-3">Other hardware</h2>
+  <div class="row g-4">
+    <div class="col-md-6">
+      <article class="card h-100">
+        <div class="card-body">
+          <h3 class="h5">NVIDIA CUDA</h3>
+          <p class="text-secondary mb-0">The Linux release includes qualified CUDA support. Usable GPUs are discovered automatically and receive independent work.</p>
+        </div>
+      </article>
+    </div>
+    <div class="col-md-6">
+      <article class="card h-100">
+        <div class="card-body">
+          <h3 class="h5">FPGA</h3>
+          <p class="text-secondary mb-0">Qualified FPGA images are included with release documentation. Each board must be configured explicitly with a stable serial-device path.</p>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="callout rounded-3 p-4" aria-labelledby="help-heading">
+  <h2 id="help-heading" class="h4">Need build or device details?</h2>
+  <p class="mb-0">The <a href="https://github.com/philpem/keysearcher#run-a-worker">worker documentation</a> covers release checksums, source builds, CUDA selection, FPGA setup, self-tests, and recovery after interruption.</p>
+</section>
+{% endblock %}
