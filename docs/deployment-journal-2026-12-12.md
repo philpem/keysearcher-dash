@@ -559,3 +559,52 @@ throttling, and documented the value as a password. Master workflow
 All three production containers were healthy afterwards, public readiness
 returned `200` with `{"status":"ok"}`, and `campaign-list` showed only the
 completed `staging-a`, `staging-b` and `staging-c-fpga` campaigns.
+
+## Protocol-v3 physical-backend preflight
+
+Client master commit `d349b5e57f7ae92bc03dc84b5ce290225fcf8530`
+combined safe automatic defaults, generation-zero diagnostic handling,
+two-stage graceful shutdown and the production protocol-v3 FPGA qualification
+policy. Master CI run `49334548428` passed the Ubuntu, Windows, sanitizer and
+core-release jobs. The downloaded core artifact's ELF SHA-256 was
+`609158f64f17063afda4455b0375f6f3c96b697ec32aa4b6571d23027bfa6025`;
+all packaged checksums, including both retained FPGA images, passed. The ELF's
+only dynamic dependency was glibc.
+
+The exact packaged ELF passed its local self-test on coyote. The default CPU
+executor selected five AVX2 bitsliced threads. The NVIDIA GeForce RTX 4060
+reported fingerprint `cuda-word-bitsliced-v1.8.9` and passed its smoke,
+16,777,216-candidate random-positive and random-negative tests. The same ELF
+was copied to thinclient and verified against the artifact checksum before use.
+Its FPGA self-test identified build `0002000B`, five tiles, 400 lanes,
+100/150 MHz clocks and feature mask `0x0000007f`; positive and negative tests
+passed. The board also returned its known physically invalid System Monitor
+values, which remained advisory and did not affect admission.
+
+Fresh state directories registered generation-zero CPU, CUDA and FPGA
+executors. Only those three project-controlled executors were marked trusted.
+The private `preflight-d-v3` test campaign used target `d79f844a0369d048`,
+sequential canonical interval `[5090331686, 5090331942)`, one-second work
+targets and 117,097,750 candidates. Draft inspection confirmed zero allocation,
+zero validation and no schedule hash before activation.
+
+Thinclient started first. Its FPGA benchmark measured 6,481,923 candidates/s,
+both server-issued diagnostics passed, and its first work unit recovered
+`23242526272829`. The server independently verified candidate report
+`c58fdddc-945a-4e11-bd3c-024e7e0dbd0b` and kept it withheld. Coyote then ran
+the CPU and CUDA executors concurrently. CPU measured 520,249 candidates/s;
+CUDA measured 36,647,809 candidates/s. Both executors passed positive and
+negative server diagnostics, with CUDA receiving them in negative-then-positive
+order.
+
+All 18 work units were accepted authoritatively with no conflicting profile:
+FPGA completed 70,389,088 candidates across 11 work units, CPU completed
+2,294,523 across five, and CUDA completed 44,414,139 across two. Campaign
+allocation and validated coverage both reached exactly 117,097,750. Peak active
+workers was three and peak aggregate search rate was 43,649,981 candidates/s.
+
+After both clients reported that no work remained, one Ctrl-C was sent to each.
+Both printed that shutdown was requested, confirmed that current work would be
+finished, printed `Shutdown complete.`, and exited successfully. The campaign
+was then administratively completed with the verified report. It remains
+private and the known test key remains withheld.
