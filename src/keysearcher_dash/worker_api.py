@@ -22,14 +22,24 @@ from sqlalchemy.orm import joinedload
 
 from keysearcher_dash.backend_kinds import BACKEND_KIND_LABEL, BACKEND_KIND_SET
 from keysearcher_dash.database import database
-from keysearcher_dash.diagnostics import DIAGNOSTIC_BY_ID, DIAGNOSTIC_VECTORS
+from keysearcher_dash.diagnostics import DIAGNOSTIC_BY_ID
+from keysearcher_dash.executor_lifecycle import (
+    DiagnosticEvidenceConflictError,
+    DiagnosticFailedError,
+    DiagnosticSubmission,
+    ExecutorConfiguration,
+    ExecutorIdentityConflictError,
+    choose_pending_diagnostic,
+    record_benchmark,
+    record_diagnostic_result,
+    register_executor_configuration,
+)
 from keysearcher_dash.integrity import evaluate_completion
 from keysearcher_dash.models import (
     Assignment,
     Campaign,
     CandidateReport,
     CompletionResult,
-    DiagnosticResult,
     Executor,
     IdempotencyRecord,
     Node,
@@ -345,38 +355,19 @@ def register_executor(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
         return _problem(422, "invalid_request", "Invalid request", str(error))
 
     def operation() -> tuple[JsonObject, int]:
-        executor = database.session.get(Executor, executor_id, with_for_update=True)
-        status = 200
-        if executor is None:
-            executor = Executor(
-                id=executor_id,
-                node_id=node.id,
+        registration = register_executor_configuration(
+            database.session,
+            node.id,
+            executor_id,
+            ExecutorConfiguration(
                 backend_kind=backend_kind,
                 worker_version=worker_version,
                 backend_version=backend_version,
                 configuration_fingerprint=configuration_fingerprint,
-                configuration_generation=0,
-                trusted=False,
-            )
-            database.session.add(executor)
-            status = 201
-        elif executor.node_id != node.id:
-            raise RequestConflictError("executor identity belongs to another node")
-        else:
-            configuration_changed = (
-                executor.backend_kind != backend_kind
-                or executor.worker_version != worker_version
-                or executor.backend_version != backend_version
-                or executor.configuration_fingerprint != configuration_fingerprint
-            )
-            executor.backend_kind = backend_kind
-            executor.worker_version = worker_version
-            executor.backend_version = backend_version
-            executor.configuration_fingerprint = configuration_fingerprint
-            if configuration_changed:
-                executor.configuration_generation += 1
-                executor.measured_rate = None
-            executor.last_seen_at = current_app.config["TIME_PROVIDER"]()
+            ),
+            current_app.config["TIME_PROVIDER"](),
+        )
+        executor = registration.executor
         return {
             "executor_id": str(executor.id),
             "backend_kind": executor.backend_kind,
@@ -385,11 +376,11 @@ def register_executor(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
             "configuration_fingerprint": executor.configuration_fingerprint,
             "configuration_generation": executor.configuration_generation,
             "trusted": executor.trusted,
-        }, status
+        }, 201 if registration.created else 200
 
     try:
         return _idempotent(f"executor:{node.id}:{executor_id}", body, operation)
-    except RequestConflictError as error:
+    except ExecutorIdentityConflictError as error:
         database.session.rollback()
         return _problem(
             409, "executor_identity_conflict", "Executor conflict", str(error)
@@ -414,8 +405,7 @@ def report_benchmark(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
         return _problem(422, "invalid_request", "Invalid request", str(error))
 
     def operation() -> tuple[JsonObject, int]:
-        executor.measured_rate = rate
-        executor.last_seen_at = current_app.config["TIME_PROVIDER"]()
+        record_benchmark(executor, rate, current_app.config["TIME_PROVIDER"]())
         return {"candidates_per_second": rate}, 200
 
     try:
@@ -441,31 +431,13 @@ def request_work(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
 
     def operation() -> tuple[JsonObject, int]:
         now = current_app.config["TIME_PROVIDER"]()
-        diagnostic_results = database.session.scalars(
-            select(DiagnosticResult).where(
-                DiagnosticResult.executor_id == executor.id,
-                DiagnosticResult.configuration_generation
-                == executor.configuration_generation,
-            )
-        ).all()
-        failed = next(
-            (result for result in diagnostic_results if not result.passed), None
+        diagnostic_gate = choose_pending_diagnostic(
+            database.session,
+            executor,
+            current_app.config["DIAGNOSTIC_CHOICE_PROVIDER"],
         )
-        if failed is not None:
-            raise RequestConflictError(
-                f"diagnostic {failed.vector_id} failed for this executor configuration"
-            )
-        completed_vectors = {result.vector_id for result in diagnostic_results}
-        pending_vectors = [
-            vector
-            for vector in DIAGNOSTIC_VECTORS
-            if vector.vector_id not in completed_vectors
-        ]
-        if pending_vectors:
-            vector = current_app.config["DIAGNOSTIC_CHOICE_PROVIDER"](pending_vectors)
-            active_campaign_id = database.session.scalar(
-                select(Campaign.id).where(Campaign.state == "active")
-            )
+        if diagnostic_gate is not None:
+            vector = diagnostic_gate.vector
             return {
                 "diagnostic": {
                     "diagnostic_id": vector.vector_id,
@@ -480,8 +452,8 @@ def request_work(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
                     # lets the deliberately faulty remote harness prove it is
                     # aimed at an explicitly selected staging campaign.
                     "active_campaign_id": (
-                        str(active_campaign_id)
-                        if active_campaign_id is not None
+                        str(diagnostic_gate.active_campaign_id)
+                        if diagnostic_gate.active_campaign_id is not None
                         else None
                     ),
                 }
@@ -516,7 +488,7 @@ def request_work(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
 
     try:
         return _idempotent(f"work:{node.id}:{executor.id}", body, operation)
-    except RequestConflictError as error:
+    except DiagnosticFailedError as error:
         database.session.rollback()
         return _problem(
             409,
@@ -571,55 +543,24 @@ def complete_diagnostic(
         return _problem(422, "invalid_request", "Invalid request", str(error))
 
     def operation() -> tuple[JsonObject, int]:
-        if generation != executor.configuration_generation:
-            raise RequestConflictError(
-                "executor configuration changed while the diagnostic was running"
-            )
-        existing = database.session.scalar(
-            select(DiagnosticResult).where(
-                DiagnosticResult.executor_id == executor.id,
-                DiagnosticResult.configuration_generation == generation,
-                DiagnosticResult.vector_id == vector.vector_id,
-            )
-        )
-        if existing is not None:
-            if (
-                existing.reported_outcome != outcome
-                or existing.reported_candidate != candidate
-            ):
-                raise RequestConflictError(
-                    "diagnostic already has different immutable evidence"
-                )
-            return {"passed": existing.passed}, 200
-
-        if vector.expected_candidate is None:
-            passed = outcome == "not_found"
-        else:
-            passed = outcome == "candidate_reported" and candidate == (
-                vector.expected_candidate
-            )
-        now = current_app.config["TIME_PROVIDER"]()
-        database.session.add(
-            DiagnosticResult(
-                executor=executor,
+        recording = record_diagnostic_result(
+            database.session,
+            executor,
+            vector,
+            DiagnosticSubmission(
                 configuration_generation=generation,
-                backend_version=executor.backend_version,
-                configuration_fingerprint=executor.configuration_fingerprint,
-                vector_id=vector.vector_id,
-                reported_outcome=outcome,
-                reported_candidate=candidate,
-                passed=passed,
-                completed_at=now,
-            )
+                outcome=outcome,
+                candidate=candidate,
+            ),
+            current_app.config["TIME_PROVIDER"](),
         )
-        executor.last_seen_at = now
-        return {"passed": passed}, 201
+        return {"passed": recording.passed}, 201 if recording.created else 200
 
     try:
         return _idempotent(
             f"diagnostic:{node.id}:{executor.id}:{vector.vector_id}", body, operation
         )
-    except RequestConflictError as error:
+    except DiagnosticEvidenceConflictError as error:
         database.session.rollback()
         return _problem(
             409,
