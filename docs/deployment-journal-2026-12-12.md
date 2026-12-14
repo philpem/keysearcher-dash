@@ -491,3 +491,44 @@ The remote deploy applied `f806a073c3dd -> 73fbc8a52b19`, reported the database
 and application containers healthy, and completed its readiness check. A
 separate public request to `https://keysearcher.philpem.me.uk/health/ready`
 returned `200` with `{"status":"ok"}` after the workflow completed.
+
+## Backend provenance and selective rework deployment
+
+Dashboard merge commit `74af08c` added immutable backend-provenance snapshots
+to assignments and administrator commands for inspecting and selectively
+reworking suspect results. Production workflow run `49182002545` passed its
+test, migration, container publication and deployment jobs. It published and
+deployed
+`ghcr.io/philpem/keysearcher-dash@sha256:c8f4a0ca8b70649238701dd55ac20299ba0e5b78a84fdc3fe8871c0b96b68431`.
+
+Before migration the deployment created Backblaze B2 snapshot `4daaebae`. It
+then applied migration `73fbc8a52b19 -> 4ab9c5de1287`, recreated the
+application container and waited for the database and application health
+checks. The workflow reported the application ready. A separate public request
+to `https://keysearcher.philpem.me.uk/health/ready` returned `200` with
+`{"status":"ok"}` after deployment.
+
+## Correction to the CUDA qualification description
+
+The earlier “Local NVIDIA CUDA qualification” entry records valid smoke and
+integration evidence, but its use of the unqualified word “qualification” was
+too broad. The direct contract check searched one candidate, the staging
+campaign searched 456,533 candidates, and the standalone regression was
+bounded to at most 4,194,304 candidates. None crossed the CUDA engine's
+4,194,304-candidate launch boundary within one fibre; the largest canonical
+fibre contains 16,777,216 candidates.
+
+A later randomized startup test selected an 11.6-million-candidate fibre and
+therefore exercised progress reporting between launches. It found that the
+engine reported zero complete fibres after an intermediate launch, violating
+the worker callback's strictly increasing completed-fibre contract. The client
+fix suppresses intermediate reports until another whole fibre has completed,
+and a 16,777,216-candidate CUDA regression now covers the boundary.
+
+Accordingly, the earlier evidence should be read as
+`hardware-conformance-tested` only for the scenarios it exercised, not as
+`release-qualified`. Release qualification remains pending for the exact
+packaged client artifact and will require the expanded boundary matrix and
+artifact-bound qualification report. The server's first-three-work-unit
+cross-validation remains a containment measure, not a substitute for that
+client release gate.
