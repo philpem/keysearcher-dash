@@ -125,7 +125,7 @@ UFW are independent controls and must permit the same inbound services.
 ## 3. Configure secrets and image access
 
 On the Droplet, copy `deploy/production.env.example` to
-`/srv/keysearcher/.env`. Generate each 64-character hexadecimal secret with
+`/srv/keysearcher/.env`. Generate the cryptographic service secrets with
 `openssl rand -hex 32`, set the real domain and email, then protect the file:
 
 ```sh
@@ -148,12 +148,15 @@ off-host snapshot.
 
 ### Private test-campaign preview
 
-Set `KEYSEARCHER_TEST_ACCESS_KEY` to an independent value generated with
-`openssl rand -hex 32` to enable `/?test=true`. Without this setting the preview
-URL responds with 404. An unauthorized browser receives an access form; after a
-successful POST, Flask issues a secure, HTTP-only browser-session cookie. The
-access key is never placed in the URL or cookie. Rotating the configured key
-invalidates every existing preview session.
+Set `KEYSEARCHER_TEST_ACCESS_KEY` to a unique password to enable
+`/?test=true`. Store it in the project password manager and choose it using the
+same policy as other administrator passwords; the application does not impose a
+machine-token length. Without this setting the preview URL responds with 404.
+An unauthorized browser receives a password form; after a successful POST,
+Flask issues a secure, HTTP-only browser-session cookie. The password is sent in
+the request body and excluded from the URL and cookie. Submissions are limited
+per source address. Rotating the configured password invalidates every existing
+preview session.
 
 The ordinary website displays only campaigns approved with
 `./deploy/admin.sh campaign-publish CAMPAIGN_SLUG`. Database migration leaves

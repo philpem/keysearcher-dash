@@ -86,17 +86,15 @@ def _metrics_bearer_token(environment: Mapping[str, str]) -> str | None:
     return token
 
 
-def _test_access_key(environment: Mapping[str, str]) -> str | None:
-    """Return the optional key protecting browser access to test campaigns."""
+def _test_password(environment: Mapping[str, str]) -> str | None:
+    """Return the optional password protecting browser test-campaign access."""
 
-    access_key = environment.get("KEYSEARCHER_TEST_ACCESS_KEY", "").strip()
-    if not access_key:
+    # Retain the deployed environment name so existing operator configuration
+    # remains valid; its value is an ordinary human-entered password.
+    password = environment.get("KEYSEARCHER_TEST_ACCESS_KEY", "")
+    if not password:
         return None
-    if len(access_key) != 64:
-        raise ConfigurationError(
-            "KEYSEARCHER_TEST_ACCESS_KEY must contain exactly 64 characters"
-        )
-    return access_key
+    return password
 
 
 def _positive_integer(environment: Mapping[str, str], name: str, default: int) -> int:
@@ -163,7 +161,7 @@ def load_config(environment: Mapping[str, str] | None = None) -> dict[str, Any]:
         "SECRET_KEY": _secret_key(values, deployment),
         "NODE_CREDENTIAL_PEPPER": _credential_pepper(values, deployment),
         "METRICS_BEARER_TOKEN": _metrics_bearer_token(values),
-        "TEST_ACCESS_KEY": _test_access_key(values),
+        "TEST_PASSWORD": _test_password(values),
         "TRUSTED_HOSTS": _trusted_hosts(values, deployment),
         "MAX_CONTENT_LENGTH": 64 * 1024,
         "TIME_PROVIDER": utc_now,
@@ -176,6 +174,9 @@ def load_config(environment: Mapping[str, str] | None = None) -> dict[str, Any]:
         "WORKER_SOURCE_REQUESTS_PER_MINUTE": 600,
         "WORKER_CREDENTIAL_REQUESTS_PER_MINUTE": 180,
         "NODE_REGISTRATIONS_PER_HOUR": 10,
+        "TEST_PASSWORD_ATTEMPTS_PER_MINUTE": _positive_integer(
+            values, "KEYSEARCHER_TEST_PASSWORD_ATTEMPTS_PER_MINUTE", 10
+        ),
         # The raw benchmark remains available for diagnostics. Scheduling and public
         # accounting use this ceiling, so unusually fast systems receive shorter
         # work and return for another assignment without threatening global sums.

@@ -78,9 +78,10 @@ Publication and withdrawal are audited operations:
 
 Test campaigns remain available to authorized reviewers at `/?test=true` even
 while private. If the browser has no valid preview session, the site requests
-the access key in a small form. The key is submitted in the request body; the
-signed browser-session cookie contains only a derived authorization value.
-Rotating `KEYSEARCHER_TEST_ACCESS_KEY` invalidates existing preview sessions.
+the password in a small form. The password is submitted in the request body;
+the signed browser-session cookie contains only a derived authorization value.
+Password attempts are limited per source address. Rotating
+`KEYSEARCHER_TEST_ACCESS_KEY` invalidates existing preview sessions.
 
 Use command-specific help when necessary:
 
