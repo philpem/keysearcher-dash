@@ -532,3 +532,30 @@ packaged client artifact and will require the expanded boundary matrix and
 artifact-bound qualification report. The server's first-three-work-unit
 cross-validation remains a containment measure, not a substitute for that
 client release gate.
+
+## Private-preview deployment recovery
+
+Dashboard merge `2fdff8c` deployed application image
+`ghcr.io/philpem/keysearcher-dash@sha256:fea61e21d106d98408ea805b3f4ebc6816409afa4aad026cfe39858f5db0f420`.
+The application rejected the existing human-entered test-preview password at
+startup because the new configuration validation incorrectly required exactly
+64 characters. Both Gunicorn workers exited and the public readiness endpoint
+returned `502`.
+
+The documented rollback command created Backblaze B2 snapshot `7482ae4d`, but
+then stopped before replacing the application. Its post-backup retention step
+invoked `admin.sh --help` in the crash-looping application container. The
+previous immutable image
+`ghcr.io/philpem/keysearcher-dash@sha256:6ca6166c5ca5db8727fe01701c21d19115f91a45464bcecbfcbc428795249a8a`
+was therefore started directly with the production Compose file. Image
+bookkeeping was updated only after its internal readiness check succeeded. The
+rollback limitation is tracked as GitHub issue 41.
+
+Pull request 40 removed the inappropriate machine-token length rule while
+retaining the deployed environment name, added per-source password-attempt
+throttling, and documented the value as a password. Master workflow
+`49329933172` passed tests, published the corrected immutable image and deployed
+`ghcr.io/philpem/keysearcher-dash@sha256:25e5c858a2f7e0fc749b78cd735abef996d16607e6ed8da768f1e284f0800a85`.
+All three production containers were healthy afterwards, public readiness
+returned `200` with `{"status":"ok"}`, and `campaign-list` showed only the
+completed `staging-a`, `staging-b` and `staging-c-fpga` campaigns.
