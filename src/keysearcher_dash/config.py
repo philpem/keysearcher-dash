@@ -86,6 +86,19 @@ def _metrics_bearer_token(environment: Mapping[str, str]) -> str | None:
     return token
 
 
+def _test_access_key(environment: Mapping[str, str]) -> str | None:
+    """Return the optional key protecting browser access to test campaigns."""
+
+    access_key = environment.get("KEYSEARCHER_TEST_ACCESS_KEY", "").strip()
+    if not access_key:
+        return None
+    if len(access_key) != 64:
+        raise ConfigurationError(
+            "KEYSEARCHER_TEST_ACCESS_KEY must contain exactly 64 characters"
+        )
+    return access_key
+
+
 def _positive_integer(environment: Mapping[str, str], name: str, default: int) -> int:
     """Return one positive integer policy value from the environment."""
 
@@ -150,6 +163,7 @@ def load_config(environment: Mapping[str, str] | None = None) -> dict[str, Any]:
         "SECRET_KEY": _secret_key(values, deployment),
         "NODE_CREDENTIAL_PEPPER": _credential_pepper(values, deployment),
         "METRICS_BEARER_TOKEN": _metrics_bearer_token(values),
+        "TEST_ACCESS_KEY": _test_access_key(values),
         "TRUSTED_HOSTS": _trusted_hosts(values, deployment),
         "MAX_CONTENT_LENGTH": 64 * 1024,
         "TIME_PROVIDER": utc_now,

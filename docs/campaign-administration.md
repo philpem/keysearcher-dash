@@ -43,6 +43,8 @@ application container. Do not reproduce its Docker Compose arguments manually.
 - Only one campaign can be active.
 - Create a campaign as a draft and inspect every immutable field before
   activation.
+- New campaigns are private. Publish only a campaign whose public identity and
+  statistics have been reviewed.
 - Confirm the eight-byte target against its independent source. A valid but
   mistyped target would produce a useless search.
 - Trust only project-controlled executors. Client version strings,
@@ -63,6 +65,22 @@ executors and audit trail:
 ./deploy/admin.sh executor-list
 ./deploy/admin.sh administrative-event-list
 ```
+
+`campaign-list` and `campaign-status` report whether each campaign is public.
+The unauthenticated website selects only an explicitly published campaign.
+Publication and withdrawal are audited operations:
+
+```sh
+./deploy/admin.sh campaign-publish CAMPAIGN_SLUG
+./deploy/admin.sh campaign-unpublish CAMPAIGN_SLUG
+./deploy/admin.sh administrative-event-list
+```
+
+Test campaigns remain available to authorized reviewers at `/?test=true` even
+while private. If the browser has no valid preview session, the site requests
+the access key in a small form. The key is submitted in the request body; the
+signed browser-session cookie contains only a derived authorization value.
+Rotating `KEYSEARCHER_TEST_ACCESS_KEY` invalidates existing preview sessions.
 
 Use command-specific help when necessary:
 
@@ -126,6 +144,8 @@ hexadecimal group number before creating the draft.
 ./deploy/admin.sh campaign-status known-key
 ./deploy/admin.sh campaign-activate known-key
 ```
+
+Do not publish the staging campaign. Review it through `/?test=true`.
 
 Use shell-safe display names without spaces when commands are sent through a
 remote SSH command line. This avoids an additional quoting layer changing the

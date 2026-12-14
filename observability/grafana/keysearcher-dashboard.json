@@ -511,7 +511,7 @@
           "editorMode": "code",
           "expr": "keysearcher_campaign_progress_ratio",
           "instant": false,
-          "legendFormat": "Validated progress",
+          "legendFormat": "{{slug}} — validated progress",
           "range": true,
           "refId": "A"
         }
@@ -606,7 +606,7 @@
           "editorMode": "code",
           "expr": "keysearcher_current_rate_candidates_per_second",
           "instant": false,
-          "legendFormat": "Current rate",
+          "legendFormat": "{{slug}} — current rate",
           "range": true,
           "refId": "A"
         },
@@ -618,7 +618,7 @@
           "editorMode": "code",
           "expr": "keysearcher_peak_rate_candidates_per_second",
           "instant": false,
-          "legendFormat": "Historical peak",
+          "legendFormat": "{{slug}} — historical peak",
           "range": true,
           "refId": "B"
         }
@@ -714,7 +714,7 @@
           "editorMode": "code",
           "expr": "keysearcher_active_nodes",
           "instant": false,
-          "legendFormat": "Active nodes",
+          "legendFormat": "{{slug}} — active nodes",
           "range": true,
           "refId": "A"
         },
@@ -726,7 +726,7 @@
           "editorMode": "code",
           "expr": "keysearcher_active_executors",
           "instant": false,
-          "legendFormat": "Active executors",
+          "legendFormat": "{{slug}} — active executors",
           "range": true,
           "refId": "B"
         }
@@ -979,6 +979,9 @@
           "id": "organize",
           "options": {
             "excludeByName": {
+              "campaign_id": true,
+              "kind": true,
+              "slug": true,
               "Time": true,
               "__name__": true
             },
@@ -996,6 +999,120 @@
         }
       ],
       "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "Identity and lifecycle state of the campaign currently exported by the control plane.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "fixed"},
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 5, "w": 12, "x": 0, "y": 29},
+      "id": 12,
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "name",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "keysearcher_campaign_info",
+          "instant": true,
+          "legendFormat": "{{slug}} — {{kind}} — {{state}}",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "title": "Current campaign",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "Prometheus scrape health and presence of a campaign in the authenticated telemetry response.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "decimals": 0,
+          "mappings": [],
+          "max": 1,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "red", "value": null},
+              {"color": "green", "value": 1}
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 5, "w": 12, "x": 12, "y": 29},
+      "id": 13,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "up{job=\"keysearcher\"}",
+          "instant": true,
+          "legendFormat": "Prometheus scrape",
+          "range": false,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "keysearcher_campaign_present",
+          "instant": true,
+          "legendFormat": "Campaign present",
+          "range": false,
+          "refId": "B"
+        }
+      ],
+      "title": "Telemetry health",
+      "type": "stat"
     }
   ],
   "refresh": "30s",
@@ -1034,6 +1151,6 @@
   "timezone": "browser",
   "title": "Keysearcher campaign",
   "uid": "keysearcher-campaign",
-  "version": 1,
+  "version": 2,
   "weekStart": ""
 }

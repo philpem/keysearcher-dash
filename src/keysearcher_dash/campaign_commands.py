@@ -169,12 +169,13 @@ def campaign_list() -> None:
         select(Campaign).order_by(Campaign.created_at, Campaign.id)
     ).all()
     click.echo(
-        "slug\tstate\tkind\tallocated_candidates\tvalidated_candidates\t"
+        "slug\tstate\tkind\tpublic\tallocated_candidates\tvalidated_candidates\t"
         "peak_active_workers\tpeak_search_rate"
     )
     for campaign in campaigns:
         click.echo(
             f"{campaign.slug}\t{campaign.state}\t{campaign.kind}\t"
+            f"{str(campaign.publicly_visible).lower()}\t"
             f"{campaign.allocated_candidates}\t"
             f"{campaign.validated_candidates}\t{campaign.peak_active_workers}\t"
             f"{campaign.peak_search_rate}"
@@ -196,6 +197,7 @@ def campaign_status(slug: str) -> None:
         "name": campaign.display_name,
         "kind": campaign.kind,
         "state": campaign.state,
+        "public": str(campaign.publicly_visible).lower(),
         "target": campaign.target.hex(),
         "first_group": campaign.first_group,
         "end_group": campaign.end_group,
@@ -217,6 +219,50 @@ def campaign_status(slug: str) -> None:
     }
     for name, value in values.items():
         click.echo(f"{name}: {value}")
+
+
+def _set_campaign_visibility(
+    slug: str, publicly_visible: bool
+) -> tuple[Campaign, bool]:
+    """Persist and audit an explicit public-disclosure decision."""
+
+    campaign = locked_campaign(slug)
+    if campaign.publicly_visible == publicly_visible:
+        state = "public" if publicly_visible else "private"
+        click.echo(f"campaign already {state}: {campaign.id}")
+        return campaign, False
+
+    campaign.publicly_visible = publicly_visible
+    event_type = "campaign_published" if publicly_visible else "campaign_unpublished"
+    record_administrative_event(
+        event_type,
+        campaign.id,
+        {"slug": campaign.slug},
+    )
+    database.session.commit()
+    return campaign, True
+
+
+@click.command("campaign-publish")
+@click.argument("slug")
+@with_appcontext
+def campaign_publish(slug: str) -> None:
+    """Approve one campaign for the unauthenticated public dashboard."""
+
+    campaign, changed = _set_campaign_visibility(slug, True)
+    if changed:
+        click.echo(f"published {campaign.id}")
+
+
+@click.command("campaign-unpublish")
+@click.argument("slug")
+@with_appcontext
+def campaign_unpublish(slug: str) -> None:
+    """Remove one campaign from the unauthenticated public dashboard."""
+
+    campaign, changed = _set_campaign_visibility(slug, False)
+    if changed:
+        click.echo(f"unpublished {campaign.id}")
 
 
 @click.command("campaign-pause")
@@ -354,6 +400,8 @@ def register_campaign_commands(app: Flask) -> None:
         campaign_activate,
         campaign_list,
         campaign_status,
+        campaign_publish,
+        campaign_unpublish,
         campaign_pause,
         campaign_reconcile_coverage,
         campaign_resume,

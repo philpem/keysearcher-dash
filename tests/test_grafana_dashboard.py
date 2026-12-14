@@ -19,6 +19,8 @@ _DASHBOARD_METRICS = {
     "keysearcher_active_executors",
     "keysearcher_active_nodes",
     "keysearcher_campaign_allocated_candidates",
+    "keysearcher_campaign_info",
+    "keysearcher_campaign_present",
     "keysearcher_campaign_progress_ratio",
     "keysearcher_campaign_total_candidates",
     "keysearcher_campaign_validated_candidates",

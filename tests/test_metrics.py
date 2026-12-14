@@ -191,16 +191,24 @@ def test_scrape_reports_aggregate_and_only_active_node_metrics(
     )
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
-    assert f"keysearcher_campaign_total_candidates {total_candidates}" in response.text
-    assert "keysearcher_campaign_allocated_candidates 12000" in response.text
-    assert "keysearcher_campaign_validated_candidates 10000" in response.text
-    assert "keysearcher_active_executors 2" in response.text
-    assert "keysearcher_active_nodes 1" in response.text
-    assert "keysearcher_current_rate_candidates_per_second 1500" in response.text
-    assert "keysearcher_peak_active_executors 12" in response.text
-    assert "keysearcher_peak_rate_candidates_per_second 8000000" in response.text
+    campaign_labels = f'campaign_id="{campaign.id}",kind="recovery",slug="metrics-test"'
     assert (
-        f'node_id="{active_node_id}",public_name="Fast \\\\ node \\"one\\"\\nline"}} 2'
+        f"keysearcher_campaign_total_candidates{{{campaign_labels}}} {total_candidates}"
+    ) in response.text
+    expected_samples = {
+        "keysearcher_campaign_allocated_candidates": 12_000,
+        "keysearcher_campaign_validated_candidates": 10_000,
+        "keysearcher_active_executors": 2,
+        "keysearcher_active_nodes": 1,
+        "keysearcher_current_rate_candidates_per_second": 1_500,
+        "keysearcher_peak_active_executors": 12,
+        "keysearcher_peak_rate_candidates_per_second": 8_000_000,
+    }
+    for metric_name, expected_value in expected_samples.items():
+        assert f"{metric_name}{{{campaign_labels}}} {expected_value}" in response.text
+    assert (
+        f'node_id="{active_node_id}",public_name="Fast \\\\ node '
+        '\\"one\\"\\nline",slug="metrics-test"} 2'
     ) in response.text
     assert "keysearcher_node_trusted_active_executors" in response.text
     assert "Expired node" not in response.text
@@ -252,4 +260,5 @@ def test_scrape_query_count_is_independent_of_active_node_count(
 
     assert response.status_code == 200
     assert len(statements) == 2
-    assert "keysearcher_active_nodes 8" in response.text
+    assert 'keysearcher_active_nodes{campaign_id="' in response.text
+    assert ',kind="recovery",slug="metrics-test"} 8' in response.text

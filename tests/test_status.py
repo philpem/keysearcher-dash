@@ -4,10 +4,11 @@ import datetime as dt
 import uuid
 
 import pytest
-from sqlalchemy import event
+from sqlalchemy import event, select
 
 from keysearcher_dash.database import database
 from keysearcher_dash.models import (
+    AdministrativeEvent,
     Assignment,
     Base,
     Campaign,
@@ -47,20 +48,24 @@ def status_client(status_app):
 
 def _campaign(
     *,
+    slug: str = "dashboard-test",
+    kind: str = "recovery",
     state: str = "active",
+    publicly_visible: bool = True,
     validated_candidates: int = 0,
     peak_search_rate: int = 0,
 ) -> Campaign:
     campaign = Campaign(
-        slug="dashboard-test",
+        slug=slug,
         display_name="CMD05 recovery",
-        kind="recovery",
+        kind=kind,
         target=bytes.fromhex("a0860c284e94b9b6"),
         first_group=0,
         end_group=100,
         current_group=0,
         requested_work_seconds=900,
         state=state,
+        publicly_visible=publicly_visible,
         validated_candidates=validated_candidates,
         peak_active_workers=7,
         peak_search_rate=peak_search_rate,
@@ -155,6 +160,7 @@ def test_no_campaign_and_empty_campaign_are_complete_pages(
     assert 'href="/static/vendor/bootstrap/bootstrap.min.css"' in home.text
     assert 'href="/static/site.css"' in home.text
     assert "style-src 'self'" in home.headers["Content-Security-Policy"]
+    assert "form-action 'self'" in home.headers["Content-Security-Policy"]
     bootstrap = status_client.get("/static/vendor/bootstrap/bootstrap.min.css")
     assert bootstrap.status_code == 200
     assert b"Bootstrap  v5.3.9" in bootstrap.data
@@ -175,6 +181,106 @@ def test_no_campaign_and_empty_campaign_are_complete_pages(
     assert "No active search work" in empty_campaign.text
     assert "No verified candidate" in empty_campaign.text
     assert "No accepted contributions yet" in empty_campaign.text
+
+
+def test_public_pages_exclude_private_campaigns(status_app, status_client) -> None:
+    with status_app.app_context():
+        _campaign(publicly_visible=False)
+        database.session.commit()
+
+    response = status_client.get("/stats")
+    assert response.status_code == 200
+    assert "No campaign configured" in response.text
+    assert "CMD05 recovery" not in response.text
+
+
+def test_test_preview_requires_body_key_then_uses_revocable_session(
+    status_app, status_client
+) -> None:
+    access_key = "a" * 64
+    status_app.config["TEST_ACCESS_KEY"] = access_key
+    with status_app.app_context():
+        _campaign(kind="test", publicly_visible=False)
+        database.session.commit()
+
+    login = status_client.get("/stats?test=true")
+    assert login.status_code == 200
+    assert "View the test campaign" in login.text
+    assert "CMD05 recovery" not in login.text
+
+    rejected = status_client.post(
+        "/test-access",
+        data={"access_key": "wrong", "return_endpoint": "status.campaign_stats"},
+    )
+    assert rejected.status_code == 401
+    assert "not accepted" in rejected.text
+    assert "wrong" not in rejected.text
+
+    accepted = status_client.post(
+        "/test-access",
+        data={
+            "access_key": access_key,
+            "return_endpoint": "status.campaign_stats",
+        },
+    )
+    assert accepted.status_code == 303
+    assert accepted.headers["Location"] == "/stats?test=true"
+    assert access_key not in accepted.headers["Set-Cookie"]
+
+    preview = status_client.get("/stats?test=true")
+    assert preview.status_code == 200
+    assert "0 of" in preview.text
+    assert "No campaign configured" not in preview.text
+    assert 'href="/?test=true"' in preview.text
+
+    status_app.config["TEST_ACCESS_KEY"] = "b" * 64
+    rotated = status_client.get("/stats?test=true")
+    assert "View the test campaign" in rotated.text
+    assert "0 of" not in rotated.text
+
+
+def test_test_preview_is_concealed_when_disabled(status_client) -> None:
+    response = status_client.get("/stats?test=true")
+    assert response.status_code == 404
+
+
+def test_test_access_rejects_unapproved_return_endpoint(status_app, status_client):
+    status_app.config["TEST_ACCESS_KEY"] = "a" * 64
+    response = status_client.post(
+        "/test-access",
+        data={"access_key": "a" * 64, "return_endpoint": "metrics.prometheus_metrics"},
+    )
+    assert response.status_code == 400
+
+
+def test_campaign_publication_commands_are_explicit_and_audited(status_app) -> None:
+    with status_app.app_context():
+        campaign = _campaign(publicly_visible=False)
+        campaign_id = campaign.id
+        database.session.commit()
+
+    runner = status_app.test_cli_runner()
+    published = runner.invoke(args=["campaign-publish", "dashboard-test"])
+    assert published.exit_code == 0
+    assert f"published {campaign_id}" in published.output
+
+    repeated = runner.invoke(args=["campaign-publish", "dashboard-test"])
+    assert repeated.exit_code == 0
+    assert "already public" in repeated.output
+
+    unpublished = runner.invoke(args=["campaign-unpublish", "dashboard-test"])
+    assert unpublished.exit_code == 0
+    assert f"unpublished {campaign_id}" in unpublished.output
+
+    with status_app.app_context():
+        campaign = database.session.get(Campaign, campaign_id)
+        assert campaign is not None
+        assert campaign.publicly_visible is False
+        events = database.session.scalars(select(AdministrativeEvent)).all()
+        assert [event.event_type for event in events] == [
+            "campaign_published",
+            "campaign_unpublished",
+        ]
 
 
 def test_current_rate_uses_each_benchmarked_active_executor_once(

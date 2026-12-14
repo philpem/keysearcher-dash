@@ -9,7 +9,8 @@ def apply_response_security(response: Response) -> Response:
     # The dashboard's only browser dependency is its same-origin stylesheet.
     # Scripts and every other resource type remain disabled by default.
     response.headers["Content-Security-Policy"] = (
-        "default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+        "default-src 'none'; style-src 'self'; form-action 'self'; "
+        "base-uri 'none'; frame-ancestors 'none'"
     )
     response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
     response.headers["Cross-Origin-Opener-Policy"] = "same-origin"

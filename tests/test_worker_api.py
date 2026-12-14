@@ -422,6 +422,8 @@ def test_trusted_cpu_vertical_slice_and_candidate_privacy(postgres_app) -> None:
     assert creation.exit_code == 0, creation.output
     activation = runner.invoke(args=["campaign-activate", "known-key"])
     assert activation.exit_code == 0, activation.output
+    publication = runner.invoke(args=["campaign-publish", "known-key"])
+    assert publication.exit_code == 0, publication.output
 
     node_id, credential, auth = _identity()
     registration_body = {"node_id": node_id, "credential": credential}
@@ -662,6 +664,8 @@ def test_concurrent_work_requests_allocate_disjoint_intervals(postgres_app) -> N
     assert creation.exit_code == 0, creation.output
     activation = runner.invoke(args=["campaign-activate", "concurrent-allocation"])
     assert activation.exit_code == 0, activation.output
+    publication = runner.invoke(args=["campaign-publish", "concurrent-allocation"])
+    assert publication.exit_code == 0, publication.output
 
     with postgres_app.test_client() as client:
         first_identity = _registered_executor(client)
