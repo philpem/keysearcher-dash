@@ -190,6 +190,16 @@ travels from the LAN to the Droplet on the existing public TCP 443 service;
 PostgreSQL and the application container remain unexposed. Caddy supplies the
 public certificate and forwards the authenticated request to the application.
 
+Import `observability/grafana/keysearcher-dashboard.json` from Grafana's
+**Dashboards > New > Import** page and select the Prometheus data source that
+contains the `keysearcher` scrape job. The dashboard refreshes every 30 seconds
+and initially shows seven days. Its first row contains the campaign's percent
+complete, current effective rate, highest-ever rate, active nodes and active
+executors. The remaining panels show progress, throughput and concurrency over
+time, candidate coverage, per-active-node rate and heartbeat age. Historical
+panels begin filling after Prometheus has collected samples; this deployment
+does not backfill observations from before the scrape job was enabled.
+
 The scrape includes validated and allocated candidates, progress ratio, current
 and peak rates, active executor and node counts, and per-node metrics for nodes
 with an unexpired lease. Per-node labels contain the node UUID and its optional

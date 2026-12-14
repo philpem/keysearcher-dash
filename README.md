@@ -24,7 +24,8 @@ and mutation boundary for the initial single-operator deployment.
   recovery campaigns, trusted executors, integrity monitoring, candidate
   handling and the production launch checklist.
 - [DigitalOcean deployment](docs/deployment-digitalocean.md) covers host
-  bootstrap, secrets, automatic deployment, backup, restore and rollback.
+  bootstrap, secrets, automatic deployment, Prometheus/Grafana observability,
+  backup, restore and rollback.
 - [Worker execution and distribution](docs/worker-execution.md) specifies the
   CPU, GPU and FPGA architecture, automatic discovery and release packaging.
 - [Initial deployment journal](docs/deployment-journal-2026-12-12.md) records
