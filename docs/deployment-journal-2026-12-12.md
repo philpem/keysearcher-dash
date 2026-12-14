@@ -607,4 +607,6 @@ After both clients reported that no work remained, one Ctrl-C was sent to each.
 Both printed that shutdown was requested, confirmed that current work would be
 finished, printed `Shutdown complete.`, and exited successfully. The campaign
 was then administratively completed with the verified report. It remains
-private and the known test key remains withheld.
+private and the known test key remains withheld. The ordinary public dashboard
+contained neither the campaign slug nor candidate bytes, while `/?test=true`
+returned the restricted-preview password form.
