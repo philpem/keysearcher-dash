@@ -24,3 +24,7 @@ def test_worker_v1_is_valid_openapi() -> None:
         == expected_kinds
     )
     assert schemas["Executor"]["properties"]["backend_kind"]["enum"] == expected_kinds
+    assert schemas["ExecutorRegistration"]["required"] == [
+        "backend_kind",
+        "worker_version",
+    ]

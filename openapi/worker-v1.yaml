@@ -397,8 +397,6 @@ components:
       required:
         - backend_kind
         - worker_version
-        - backend_version
-        - configuration_fingerprint
       properties:
         backend_kind:
           type: string
@@ -689,7 +687,7 @@ components:
           enum: [completed, failed]
         validation_state:
           type: string
-          enum: [pending_audit, validated, disputed, quarantined]
+          enum: [unvalidated, pending_audit, validated, disputed, quarantined]
     Problem:
       type: object
       additionalProperties: false
