@@ -24,6 +24,7 @@ from keysearcher_dash.models import (
     WorkUnit,
 )
 from keysearcher_dash.reference import reference_verifier
+from keysearcher_dash.schedule import SCHEDULE_VERSION, CompiledShard, compile_schedule
 from keysearcher_dash.work_sizing import effective_executor_rate
 
 
@@ -188,12 +189,7 @@ def _new_primary_work_unit(
 ) -> WorkUnit | None:
     """Consume one adaptive interval from the current traversal shard."""
 
-    shard = session.scalar(
-        select(CampaignShard).where(
-            CampaignShard.campaign_id == campaign.id,
-            CampaignShard.order_index == campaign.current_shard_order,
-        )
-    )
+    shard = _scheduled_shard(session, campaign, campaign.current_shard_order)
     if shard is None:
         return None
     first_group = campaign.current_group
@@ -217,18 +213,49 @@ def _new_primary_work_unit(
     campaign.allocated_candidates += candidate_count
     if end_group == shard.end_group:
         campaign.current_shard_order += 1
-        next_shard = session.scalar(
-            select(CampaignShard).where(
-                CampaignShard.campaign_id == campaign.id,
-                CampaignShard.order_index == campaign.current_shard_order,
-            )
-        )
+        next_shard = _scheduled_shard(session, campaign, campaign.current_shard_order)
         campaign.current_group = (
             next_shard.first_group if next_shard is not None else campaign.end_group
         )
     else:
         campaign.current_group = end_group
     return work_unit
+
+
+def _scheduled_shard(
+    session: Session,
+    campaign: Campaign,
+    order_index: int,
+) -> CampaignShard | CompiledShard | None:
+    """Resolve one range from a stored v1 or bounded-memory v2 schedule.
+
+    Version 1 is retained for already-active historical campaigns. Version 2
+    reconstructs ranges from immutable campaign policy and verifies the stored
+    activation hash before using them.
+    """
+
+    if campaign.schedule_version == 1:
+        return session.scalar(
+            select(CampaignShard).where(
+                CampaignShard.campaign_id == campaign.id,
+                CampaignShard.order_index == order_index,
+            )
+        )
+    if campaign.schedule_version != SCHEDULE_VERSION:
+        raise RuntimeError(
+            f"campaign has unsupported schedule version {campaign.schedule_version}"
+        )
+
+    schedule = compile_schedule(
+        campaign.first_group,
+        campaign.end_group,
+        campaign.shard_candidate_target,
+        campaign.traversal_order,
+        campaign.traversal_seed,
+    )
+    if campaign.schedule_hash != schedule.schedule_hash:
+        raise RuntimeError("campaign traversal policy does not match its schedule hash")
+    return schedule.shard_at(order_index)
 
 
 def _lease_assignment(

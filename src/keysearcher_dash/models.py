@@ -1,9 +1,10 @@
 """Persistent control-plane domain model.
 
-Campaign configuration becomes immutable when activated. Traversal shards are an
-ordered, complete partition generated at activation. Work units describe immutable
-candidate intervals, while assignments record each executor attempt separately so
-late and duplicated evidence is never lost.
+Campaign configuration becomes immutable when activated. Current traversal
+schedules reconstruct their ordered partition from immutable policy; legacy
+schedules retain materialised shard rows. Work units describe immutable candidate
+intervals, while assignments record each executor attempt separately so late and
+duplicated evidence is never lost.
 """
 
 import datetime as dt

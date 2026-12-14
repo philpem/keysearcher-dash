@@ -18,7 +18,6 @@ from keysearcher_dash.command_support import (
 from keysearcher_dash.database import database
 from keysearcher_dash.models import (
     Campaign,
-    CampaignShard,
     WorkUnit,
 )
 from keysearcher_dash.reference import CANONICAL_GROUP_COUNT, reference_verifier
@@ -129,6 +128,10 @@ def campaign_activate(slug: str) -> None:
     )
     if active is not None:
         raise click.ClickException(f"campaign is already active: {active.slug}")
+    if campaign.schedule_version != SCHEDULE_VERSION:
+        raise click.ClickException(
+            "draft uses an obsolete traversal schedule; recreate it before activation"
+        )
     if campaign.traversal_order == "permuted" and campaign.traversal_seed is None:
         campaign.traversal_seed = secrets.token_bytes(32)
     schedule = compile_schedule(
@@ -138,23 +141,22 @@ def campaign_activate(slug: str) -> None:
         campaign.traversal_order,
         campaign.traversal_seed,
     )
-    campaign.shards.extend(
-        CampaignShard(
-            order_index=shard.order_index,
-            first_group=shard.first_group,
-            end_group=shard.end_group,
-            candidate_count=shard.candidate_count,
-        )
-        for shard in schedule.shards
-    )
     campaign.schedule_hash = schedule.schedule_hash
     campaign.current_shard_order = 0
-    campaign.current_group = schedule.shards[0].first_group
+    first_shard = schedule.shard_at(0)
+    if first_shard is None:
+        raise RuntimeError("non-empty campaign produced an empty traversal schedule")
+    campaign.current_group = first_shard.first_group
     campaign.state = "active"
     record_administrative_event(
         "campaign_activated",
         campaign.id,
-        {"schedule_hash": schedule.schedule_hash.hex()},
+        {
+            "schedule_hash": schedule.schedule_hash.hex(),
+            "schedule_version": campaign.schedule_version,
+            "shard_count": schedule.shard_count,
+            "traversal_order": campaign.traversal_order,
+        },
     )
     database.session.commit()
     click.echo(f"activated {campaign.id}")
@@ -202,6 +204,8 @@ def campaign_status(slug: str) -> None:
         "first_group": campaign.first_group,
         "end_group": campaign.end_group,
         "traversal_order": campaign.traversal_order,
+        "schedule_version": campaign.schedule_version,
+        "shard_candidate_target": campaign.shard_candidate_target,
         "schedule_hash": (
             campaign.schedule_hash.hex()
             if campaign.schedule_hash is not None

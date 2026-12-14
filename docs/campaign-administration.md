@@ -216,27 +216,29 @@ Do not treat the runbook as independent evidence for that value. The complete
 canonical fibre interval is `[0, 34158804736)`, representing exactly
 `72057594037927936` (`2^56`) candidate keys.
 
-Create one sequential traversal shard. Worker allocations within the shard are
-still sized independently to the requested 15-minute duration.
+Create a seeded, permuted traversal. The server reconstructs each traversal
+range on demand, so this does not materialise the complete schedule in memory or
+the database. Worker allocations within each range are still sized independently
+to the requested 15-minute duration.
 
 ```sh
 ./deploy/admin.sh campaign-create \
-  --slug cmd05-recovery \
+  --slug cmd05-recovery-v2 \
   --name CMD05-recovery \
   --kind recovery \
   --target a0860c284e94b9b6 \
   --first-group 0 \
   --end-group 34158804736 \
   --work-seconds 900 \
-  --traversal-order sequential \
-  --shard-candidates 72057594037927936
+  --traversal-order permuted \
+  --shard-candidates 100000000000
 ```
 
 The command must report exactly `72057594037927936 candidates`. Inspect the
 draft before activation:
 
 ```sh
-./deploy/admin.sh campaign-status cmd05-recovery
+./deploy/admin.sh campaign-status cmd05-recovery-v2
 ./deploy/admin.sh administrative-event-list
 ```
 
@@ -247,7 +249,9 @@ Confirm all of the following values:
 - `target`: `a0860c284e94b9b6`
 - `first_group`: `0`
 - `end_group`: `34158804736`
-- `traversal_order`: `sequential`
+- `traversal_order`: `permuted`
+- `schedule_version`: `2`
+- `shard_candidate_target`: `100000000000`
 - `allocated_candidates`: `0`
 - `validated_candidates`: `0`
 
@@ -256,39 +260,37 @@ before activation. If any draft value is wrong, cancel that draft and create a
 corrected campaign with a new unique slug. Draft fields cannot be edited or a
 cancelled slug reused through the administration commands.
 
-### Why the recovery campaign uses one sequential shard
+### Why the recovery campaign uses permuted traversal
 
-The schedule compiler currently materialises and hashes every traversal shard
-at activation. The default 100-billion-candidate shard size would create about
-720,576 database shard records for the complete keyspace, along with several
-complete in-memory representations during schedule compilation. This has not
-been load-tested on the 1 GiB production Droplet and risks excessive activation
-time, database growth or an out-of-memory failure.
+Schedule version 2 divides the canonical fibre interval into approximately
+candidate-sized, contiguous ranges and reconstructs any range directly from its
+index. A seeded Feistel permutation maps allocation order to those canonical
+ranges without repetition. Activation stores only the seed, algorithm version
+and schedule hash; it does not create one database row per range.
 
-One sequential shard avoids that activation risk without changing work-unit
-sizing. There is no demonstrated probability advantage to permuted traversal
-when the recovered key is modelled as uniformly random. Do not activate a
-full-space permuted campaign until schedule generation is made lazy or the
-complete activation has been resource-qualified on production-equivalent
-hardware.
+A uniformly random key has the same expected discovery time under sequential or
+permuted traversal. Permutation is nevertheless the safer operational policy:
+early coverage is spread across the keyspace rather than depending on one end,
+and it avoids giving an unknown selection bias a privileged location. The seed
+and schedule hash make the exact order reproducible for audit and recovery.
 
 ### Activate and monitor
 
 Activation begins allocation and makes the traversal policy immutable:
 
 ```sh
-./deploy/admin.sh campaign-activate cmd05-recovery
+./deploy/admin.sh campaign-activate cmd05-recovery-v2
 ```
 
 Start the controlled workers and monitor campaign, diagnostic and validation
 state:
 
 ```sh
-./deploy/admin.sh campaign-status cmd05-recovery
+./deploy/admin.sh campaign-status cmd05-recovery-v2
 ./deploy/admin.sh executor-list
 ./deploy/admin.sh diagnostic-result-list --executor EXECUTOR_UUID
-./deploy/admin.sh validation-event-list --campaign cmd05-recovery
-./deploy/admin.sh candidate-list --campaign cmd05-recovery --all-reports
+./deploy/admin.sh validation-event-list --campaign cmd05-recovery-v2
+./deploy/admin.sh candidate-list --campaign cmd05-recovery-v2 --all-reports
 ```
 
 Allow trusted workers to validate at least three ordinary work units before
@@ -417,8 +419,8 @@ receive the priority rerun:
 
 ```sh
 ./deploy/admin.sh candidate-list \
-  --campaign cmd05-recovery --all-reports
-./deploy/admin.sh validation-event-list --campaign cmd05-recovery
+  --campaign cmd05-recovery-v2 --all-reports
+./deploy/admin.sh validation-event-list --campaign cmd05-recovery-v2
 ```
 
 When server verification and the administrator's independent review are
@@ -426,17 +428,17 @@ complete, pause allocation and check the evidence again. Wait for the trusted
 rerun first if it is being used as part of that review:
 
 ```sh
-./deploy/admin.sh campaign-pause cmd05-recovery
+./deploy/admin.sh campaign-pause cmd05-recovery-v2
 ./deploy/admin.sh candidate-list \
-  --campaign cmd05-recovery --all-reports
-./deploy/admin.sh validation-event-list --campaign cmd05-recovery
+  --campaign cmd05-recovery-v2 --all-reports
+./deploy/admin.sh validation-event-list --campaign cmd05-recovery-v2
 ```
 
 Complete the campaign with the verified report:
 
 ```sh
 ./deploy/admin.sh campaign-complete \
-  cmd05-recovery CANDIDATE_REPORT_UUID
+  cmd05-recovery-v2 CANDIDATE_REPORT_UUID
 ```
 
 Completion does not disclose the key and does not reject late results from
