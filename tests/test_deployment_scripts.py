@@ -115,6 +115,78 @@ def _assert_backup_created(tmp_path: Path) -> None:
     assert backups[0].with_suffix(".gz.sha256").is_file()
 
 
+def _restore_fixture(tmp_path: Path) -> dict[str, str]:
+    """Create a fake Docker boundary with a delayed target database."""
+
+    deployment = tmp_path / "deployment"
+    scripts = deployment / "deploy"
+    scripts.mkdir(parents=True)
+    shutil.copy2(REPOSITORY_ROOT / "deploy" / "restore-test.sh", scripts)
+    (deployment / "compose.production.yaml").write_text("services: {}\n")
+    (deployment / ".env").write_text("KEYSEARCHER_DOMAIN=search.invalid\n")
+    (deployment / "current-image").write_text(f"{CURRENT_IMAGE}\n")
+
+    command_directory = tmp_path / "bin"
+    command_directory.mkdir()
+    docker_log = tmp_path / "docker.log"
+    readiness_count = tmp_path / "readiness-count"
+    restored_input = tmp_path / "restored-input.sql"
+    _write_executable(
+        command_directory / "docker",
+        r"""
+        #!/usr/bin/env python3
+        import gzip
+        import os
+        from pathlib import Path
+        import sys
+
+        arguments = sys.argv[1:]
+        log = Path(os.environ["FAKE_DOCKER_LOG"])
+        with log.open("a", encoding="utf-8") as output:
+            output.write(" ".join(arguments) + "\n")
+
+        if "restore" in arguments and "--target" in arguments:
+            target = arguments[arguments.index("--target") + 1]
+            identifier = Path(target).name
+            restore_dir = Path(os.environ["KEYSEARCHER_RESTORE_DIR"]) / identifier
+            restore_dir.mkdir(parents=True, exist_ok=True)
+            with gzip.open(restore_dir / "keysearcher-test.sql.gz", "wb") as dump:
+                dump.write(b"CREATE TABLE restored (id integer);\n")
+        elif arguments[:2] == ["volume", "create"]:
+            pass
+        elif arguments and arguments[0] == "run":
+            pass
+        elif arguments and arguments[0] == "exec":
+            if "pg_isready" in arguments:
+                # This reproduces the old false-positive readiness result.
+                raise SystemExit(0)
+            if "--command=SELECT 1" in arguments:
+                counter = Path(os.environ["FAKE_READINESS_COUNT"])
+                attempts = int(counter.read_text()) if counter.exists() else 0
+                counter.write_text(str(attempts + 1))
+                raise SystemExit(0 if attempts >= 1 else 1)
+            if "-i" in arguments and "psql" in arguments:
+                Path(os.environ["FAKE_RESTORED_INPUT"]).write_bytes(sys.stdin.buffer.read())
+            elif "psql" in arguments:
+                print("campaign=4")
+                print("node=3")
+        """,
+    )
+
+    environment = os.environ.copy()
+    environment.update(
+        {
+            "PATH": f"{command_directory}:{environment['PATH']}",
+            "KEYSEARCHER_DEPLOY_DIR": str(deployment),
+            "KEYSEARCHER_RESTORE_DIR": str(tmp_path / "restore"),
+            "FAKE_DOCKER_LOG": str(docker_log),
+            "FAKE_READINESS_COUNT": str(readiness_count),
+            "FAKE_RESTORED_INPUT": str(restored_input),
+        }
+    )
+    return environment
+
+
 def test_normal_deployment_retains_application_maintenance(tmp_path: Path) -> None:
     """A healthy deployment still prunes protocol rows and runs migrations."""
 
@@ -151,3 +223,18 @@ def test_rollback_does_not_depend_on_the_current_application(
     assert not Path(environment["FAKE_ADMIN_LOG"]).exists()
     docker_log = Path(environment["FAKE_DOCKER_LOG"]).read_text()
     assert "alembic upgrade head" not in docker_log
+
+
+def test_restore_waits_for_the_target_database(tmp_path: Path) -> None:
+    """A server-ready result cannot bypass creation of the restore database."""
+
+    environment = _restore_fixture(tmp_path)
+    result = _run_script(tmp_path, environment, "restore-test.sh")
+
+    assert result.returncode == 0, result.stderr
+    assert "newest off-host snapshot restored successfully" in result.stdout
+    assert Path(environment["FAKE_READINESS_COUNT"]).read_text() == "2"
+    restored_input = Path(environment["FAKE_RESTORED_INPUT"]).read_text()
+    assert "CREATE TABLE restored" in restored_input
+    docker_log = Path(environment["FAKE_DOCKER_LOG"]).read_text()
+    assert "pg_isready" not in docker_log

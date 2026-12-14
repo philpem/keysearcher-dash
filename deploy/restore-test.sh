@@ -67,11 +67,15 @@ docker run --detach --name "$container" \
     "$postgres_image" >/dev/null
 
 attempt=0
-until docker exec "$container" pg_isready \
-    --username=keysearcher --dbname=keysearcher_restore >/dev/null 2>&1; do
+# pg_isready reports only whether the server accepts connections; it can return
+# success during image initialisation before POSTGRES_DB has been created. Probe
+# the disposable database itself so the restore cannot race that bootstrap step.
+until docker exec "$container" psql \
+    --username=keysearcher --dbname=keysearcher_restore \
+    --tuples-only --no-align --command='SELECT 1' >/dev/null 2>&1; do
     attempt=$((attempt + 1))
     if [ "$attempt" -ge 30 ]; then
-        echo "restore-test: isolated PostgreSQL did not become ready" >&2
+        echo "restore-test: isolated PostgreSQL database did not become ready" >&2
         exit 1
     fi
     sleep 1
