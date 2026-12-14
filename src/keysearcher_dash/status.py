@@ -2,17 +2,19 @@
 
 Only aggregate campaign state and nodes with accepted work are shown. Candidate
 bytes, credentials, executor identifiers and nodes that merely registered remain
-private. Historical peak concurrency is derived from retained assignment
-intervals, which avoids a mutable counter that could drift after recovery.
+private. Current activity is derived from live leases; the scheduler-owned
+campaign aggregate supplies historical peak concurrency.
 """
 
 import datetime as dt
 import uuid
 from dataclasses import dataclass
 
-from flask import Blueprint, Response, current_app, render_template
-from sqlalchemy import distinct, func, select
+from flask import Blueprint, current_app, render_template
+from flask.typing import ResponseReturnValue
+from sqlalchemy import func, select
 
+from keysearcher_dash.backend_kinds import BACKEND_KINDS
 from keysearcher_dash.database import database
 from keysearcher_dash.models import (
     Assignment,
@@ -36,6 +38,23 @@ class ContributorStatus:
     accepted_assignments: int
     accepted_candidates: int
     last_result_at: dt.datetime
+
+
+@dataclass(frozen=True)
+class BackendRate:
+    """Estimated rate attributed to one public backend category."""
+
+    backend_kind: str
+    candidates_per_second: int
+
+
+@dataclass(frozen=True)
+class ActiveSearchStatus:
+    """Disclosure-safe aggregate of executors with current campaign leases."""
+
+    executor_count: int
+    estimated_candidates_per_second: int
+    backend_rates: tuple[BackendRate, ...]
 
 
 def _redacted_node_id(node_id: uuid.UUID) -> str:
@@ -77,8 +96,76 @@ def _contributors(campaign_id: uuid.UUID) -> list[ContributorStatus]:
     return contributors
 
 
+def _active_search_status(
+    campaign_id: uuid.UUID, now: dt.datetime
+) -> ActiveSearchStatus:
+    """Summarise current leases without exposing executor or node identity.
+
+    The query deliberately selects distinct executor records. Under normal
+    allocation an executor has at most one lease, but deduplication prevents a
+    data anomaly from multiplying its smoothed rate on the public dashboard.
+    Unbenchmarked executors still count as active while contributing no rate.
+    """
+
+    rows = database.session.execute(
+        select(Executor.id, Executor.backend_kind, Executor.measured_rate)
+        .join(Assignment, Assignment.executor_id == Executor.id)
+        .join(WorkUnit, WorkUnit.id == Assignment.work_unit_id)
+        .where(
+            WorkUnit.campaign_id == campaign_id,
+            Assignment.state == "leased",
+            Assignment.lease_expires_at > now,
+        )
+        .distinct()
+    ).all()
+
+    rate_by_backend = {backend_kind: 0 for backend_kind in BACKEND_KINDS}
+    for _executor_id, backend_kind, measured_rate in rows:
+        if measured_rate is not None:
+            rate_by_backend[backend_kind] += measured_rate
+
+    backend_rates = tuple(
+        BackendRate(backend_kind, rate_by_backend[backend_kind])
+        for backend_kind in BACKEND_KINDS
+        if rate_by_backend[backend_kind] > 0
+    )
+    return ActiveSearchStatus(
+        executor_count=len(rows),
+        estimated_candidates_per_second=sum(rate_by_backend.values()),
+        backend_rates=backend_rates,
+    )
+
+
+def _format_count(value: int) -> str:
+    """Format an exact integer for public display without losing precision."""
+
+    return f"{value:,}"
+
+
+def _human_rate(candidates_per_second: int) -> str:
+    """Return a compact decimal rate while the template retains the exact value."""
+
+    units = (
+        (1_000_000_000_000, "trillion"),
+        (1_000_000_000, "billion"),
+        (1_000_000, "million"),
+        (1_000, "thousand"),
+    )
+    for scale, label in units:
+        if candidates_per_second >= scale:
+            scaled_rate = candidates_per_second / scale
+            if scaled_rate >= 100:
+                precision = 0
+            elif scaled_rate >= 10:
+                precision = 1
+            else:
+                precision = 2
+            return f"{scaled_rate:.{precision}f} {label} candidates/s"
+    return f"{candidates_per_second:,} candidates/s"
+
+
 @status_blueprint.get("/")
-def campaign_status() -> Response | str:
+def campaign_status() -> ResponseReturnValue:
     """Render the active campaign, or the most recently created campaign."""
 
     campaign = database.session.scalar(
@@ -87,7 +174,15 @@ def campaign_status() -> Response | str:
         .limit(1)
     )
     if campaign is None:
-        return "No campaign has been configured.", 404
+        return (
+            render_template(
+                "status.html",
+                campaign=None,
+                format_count=_format_count,
+                human_rate=_human_rate,
+            ),
+            404,
+        )
 
     now = current_app.config["TIME_PROVIDER"]()
     total = reference_verifier.candidate_count(campaign.first_group, campaign.end_group)
@@ -106,15 +201,7 @@ def campaign_status() -> Response | str:
         for candidate_key, disclosed_at in verified_candidates
         if disclosed_at is not None
     ]
-    active_workers = database.session.scalar(
-        select(func.count(distinct(Assignment.executor_id)))
-        .join(WorkUnit, WorkUnit.id == Assignment.work_unit_id)
-        .where(
-            WorkUnit.campaign_id == campaign.id,
-            Assignment.state == "leased",
-            Assignment.lease_expires_at > now,
-        )
-    )
+    active_search = _active_search_status(campaign.id, now)
     contributors = _contributors(campaign.id)
     return render_template(
         "status.html",
@@ -123,7 +210,9 @@ def campaign_status() -> Response | str:
         progress=100.0 * campaign.validated_candidates / total,
         verified_candidate_count=len(verified_candidates),
         disclosed_candidates=disclosed_candidates,
-        active_workers=active_workers,
+        active_search=active_search,
         peak_active_workers=campaign.peak_active_workers,
         contributors=contributors,
+        format_count=_format_count,
+        human_rate=_human_rate,
     )

@@ -7,6 +7,7 @@ public HTTP and CLI surfaces instead of invoking scheduler internals.
 
 import base64
 import datetime as dt
+import re
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
@@ -32,6 +33,13 @@ KNOWN_GROUP = 0x12F684C26
 KNOWN_CANDIDATE = "23242526272829"
 KNOWN_TARGET = "d79f844a0369d048"
 DIAGNOSTIC_CANDIDATE = "00000000000000"
+
+
+def _assert_dashboard_summary(response, label: str, value: int) -> None:
+    """Assert a semantic summary value without depending on presentation spacing."""
+
+    pattern = rf"<dt>{re.escape(label)}</dt>\s*<dd><strong>{value}</strong>"
+    assert re.search(pattern, response.get_data(as_text=True))
 
 
 class FixedClock:
@@ -436,7 +444,7 @@ def test_trusted_cpu_vertical_slice_and_candidate_privacy(postgres_app) -> None:
         headers=_idempotency(auth),
     )
     assert executor.status_code == 201
-    assert client.get("/").data.count(b"Contributing nodes</dt><dd>0") == 1
+    _assert_dashboard_summary(client.get("/"), "Contributing nodes", 0)
 
     trusted = runner.invoke(args=["executor-trust", executor_id])
     assert trusted.exit_code == 0, trusted.output
@@ -458,9 +466,9 @@ def test_trusted_cpu_vertical_slice_and_candidate_privacy(postgres_app) -> None:
     assert assignment["first_group"] == KNOWN_GROUP
     assert assignment["end_group"] == KNOWN_GROUP + 1
     working_page = client.get("/")
-    assert b"Active workers</dt><dd>1" in working_page.data
-    assert b"Highest active workers</dt><dd>1" in working_page.data
-    assert b"Contributing nodes</dt><dd>0" in working_page.data
+    _assert_dashboard_summary(working_page, "Active executors", 1)
+    _assert_dashboard_summary(working_page, "Contributing nodes", 0)
+    assert b"Historical peak: 1" in working_page.data
     assert node_id[:8].encode() not in working_page.data
 
     candidate = client.post(
@@ -497,13 +505,13 @@ def test_trusted_cpu_vertical_slice_and_candidate_privacy(postgres_app) -> None:
         )
 
     page = client.get("/")
-    assert b"Contributing nodes</dt><dd>1" in page.data
-    assert b"Active workers</dt><dd>0" in page.data
-    assert b"Highest active workers</dt><dd>1" in page.data
+    _assert_dashboard_summary(page, "Contributing nodes", 1)
+    _assert_dashboard_summary(page, "Active executors", 0)
+    assert b"Historical peak: 1" in page.data
     redacted_node = f"{node_id[:8]}…{node_id[-4:]}".encode()
     assert redacted_node in page.data
     assert str(assignment["candidate_count"]).encode() in page.data
-    assert b"yes (withheld)" in page.data
+    assert b"Details remain private until the planned disclosure" in page.data
     assert KNOWN_CANDIDATE.encode() not in page.data
 
     candidate_listing = runner.invoke(
@@ -521,8 +529,8 @@ def test_trusted_cpu_vertical_slice_and_candidate_privacy(postgres_app) -> None:
     )
     assert completion_decision.exit_code == 0, completion_decision.output
     completed_page = client.get("/")
-    assert b"State</dt><dd>completed" in completed_page.data
-    assert b"yes (withheld)" in completed_page.data
+    assert b'state-completed">completed' in completed_page.data
+    assert b"Details remain private until the planned disclosure" in completed_page.data
     assert KNOWN_CANDIDATE.encode() not in completed_page.data
 
     repeated_decision = runner.invoke(
@@ -670,9 +678,9 @@ def test_concurrent_work_requests_allocate_disjoint_intervals(postgres_app) -> N
         assert campaign.peak_active_workers == 2
     with postgres_app.test_client() as client:
         page = client.get("/")
-        assert b"Active workers</dt><dd>2" in page.data
-        assert b"Highest active workers</dt><dd>2" in page.data
-        assert b"Contributing nodes</dt><dd>0" in page.data
+        _assert_dashboard_summary(page, "Active executors", 2)
+        _assert_dashboard_summary(page, "Contributing nodes", 0)
+        assert b"Historical peak: 2" in page.data
     repeated = _request_one_work(postgres_app, first_identity)
     assert repeated.status_code == 201
     assert (
