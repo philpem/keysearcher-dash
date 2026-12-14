@@ -369,8 +369,8 @@ def test_staging_campaign_a_two_trusted_workers(postgres_app, tmp_path: Path) ->
         )
         assert completion.exit_code == 0, completion.output
         withheld_page = _http_status_page(server_url)
-        assert "State</dt><dd>completed" in withheld_page
-        assert "yes (withheld)" in withheld_page
+        assert 'state-completed">completed' in withheld_page
+        assert "Details remain private until the planned disclosure" in withheld_page
         assert KNOWN_CANDIDATE.hex() not in withheld_page
 
         disclosure = runner.invoke(args=["candidate-disclose", candidate_report_id])

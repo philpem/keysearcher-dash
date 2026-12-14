@@ -1,10 +1,342 @@
-"""Unit test for public node identifier redaction."""
+"""Disclosure, aggregation and rendering tests for the public dashboard."""
 
+import datetime as dt
 import uuid
 
-from keysearcher_dash.status import _redacted_node_id
+import pytest
+from sqlalchemy import event
+
+from keysearcher_dash.database import database
+from keysearcher_dash.models import (
+    Assignment,
+    Base,
+    Campaign,
+    CandidateReport,
+    CompletionResult,
+    Executor,
+    Node,
+    WorkUnit,
+)
+from keysearcher_dash.status import _human_rate, _redacted_node_id
+
+NOW = dt.datetime(2026, 12, 14, 12, tzinfo=dt.UTC)
+
+
+@pytest.fixture
+def status_app(app):
+    """Create the complete schema for fast, isolated dashboard query tests."""
+
+    app.config["TIME_PROVIDER"] = lambda: NOW
+    state = app.extensions["keysearcher_database"]
+    Base.metadata.create_all(state.engine)
+    yield app
+    state.sessions.remove()
+
+
+@pytest.fixture
+def status_client(status_app):
+    return status_app.test_client()
+
+
+def _campaign(*, state: str = "active", validated_candidates: int = 0) -> Campaign:
+    campaign = Campaign(
+        slug="dashboard-test",
+        display_name="CMD05 recovery",
+        kind="recovery",
+        target=bytes.fromhex("a0860c284e94b9b6"),
+        first_group=0,
+        end_group=100,
+        current_group=0,
+        requested_work_seconds=900,
+        state=state,
+        validated_candidates=validated_candidates,
+        peak_active_workers=7,
+    )
+    database.session.add(campaign)
+    database.session.flush()
+    return campaign
+
+
+def _executor(
+    *,
+    backend_kind: str,
+    measured_rate: int | None,
+    public_name: str | None = None,
+    node_id: uuid.UUID | None = None,
+) -> Executor:
+    node = Node(
+        id=node_id or uuid.uuid4(),
+        credential_digest=bytes(32),
+        public_name=public_name,
+        registered_at=NOW,
+    )
+    executor = Executor(
+        id=uuid.uuid4(),
+        node=node,
+        backend_kind=backend_kind,
+        worker_version="dashboard-test/1",
+        backend_version=f"{backend_kind}-private-build",
+        configuration_fingerprint=f"{backend_kind}-private-configuration",
+        measured_rate=measured_rate,
+        registered_at=NOW,
+        last_seen_at=NOW,
+    )
+    database.session.add(executor)
+    database.session.flush()
+    return executor
+
+
+def _assignment(
+    campaign: Campaign,
+    executor: Executor,
+    interval: int,
+    *,
+    state: str = "leased",
+    lease_expires_at: dt.datetime | None = None,
+) -> Assignment:
+    work_unit = WorkUnit(
+        campaign=campaign,
+        first_group=interval,
+        end_group=interval + 1,
+        candidate_count=1_234_567,
+        generator_version=1,
+    )
+    assignment = Assignment(
+        work_unit=work_unit,
+        executor=executor,
+        state=state,
+        purpose="primary",
+        backend_kind=executor.backend_kind,
+        worker_version=executor.worker_version,
+        backend_version=executor.backend_version,
+        configuration_fingerprint=executor.configuration_fingerprint,
+        configuration_generation=executor.configuration_generation,
+        leased_at=NOW - dt.timedelta(minutes=1),
+        lease_expires_at=lease_expires_at or NOW + dt.timedelta(minutes=14),
+        last_heartbeat_at=NOW,
+        completed_at=NOW if state == "completed" else None,
+    )
+    database.session.add(assignment)
+    database.session.flush()
+    return assignment
 
 
 def test_public_node_id_discloses_only_stable_prefix_and_suffix() -> None:
     node_id = uuid.UUID("12345678-1234-4567-89ab-123456789abc")
     assert _redacted_node_id(node_id) == "12345678…9abc"
+
+
+def test_rate_formatter_is_compact_but_does_not_own_exact_display() -> None:
+    assert _human_rate(875) == "875 candidates/s"
+    assert _human_rate(850_000) == "850 thousand candidates/s"
+    assert _human_rate(35_730_092) == "35.7 million candidates/s"
+
+
+def test_no_campaign_and_empty_campaign_are_complete_pages(
+    status_app, status_client
+) -> None:
+    no_campaign = status_client.get("/")
+    assert no_campaign.status_code == 404
+    assert "No campaign configured" in no_campaign.text
+    assert 'href="/static/status.css"' in no_campaign.text
+    assert "style-src 'self'" in no_campaign.headers["Content-Security-Policy"]
+    assert status_client.get("/static/status.css").status_code == 200
+
+    with status_app.app_context():
+        _campaign(state="draft")
+        database.session.commit()
+
+    empty_campaign = status_client.get("/")
+    assert empty_campaign.status_code == 200
+    assert "0 of" in empty_campaign.text
+    assert "No active search work" in empty_campaign.text
+    assert "No verified candidate" in empty_campaign.text
+    assert "No accepted contributions yet" in empty_campaign.text
+
+
+def test_current_rate_uses_each_benchmarked_active_executor_once(
+    status_app, status_client
+) -> None:
+    with status_app.app_context():
+        campaign = _campaign(validated_candidates=12_345)
+        cpu = _executor(backend_kind="cpu", measured_rate=1_200)
+        cuda = _executor(backend_kind="cuda", measured_rate=2_000_000)
+        unbenchmarked = _executor(backend_kind="hip", measured_rate=None)
+        expired = _executor(backend_kind="fpga", measured_rate=8_000_000)
+        completed = _executor(backend_kind="sycl", measured_rate=9_000_000)
+        diagnostic_only = _executor(backend_kind="cuda", measured_rate=10_000_000)
+
+        _assignment(campaign, cpu, 0)
+        _assignment(campaign, cpu, 1)  # An anomalous duplicate lease counts once.
+        _assignment(campaign, cuda, 2)
+        _assignment(campaign, unbenchmarked, 3)
+        _assignment(
+            campaign,
+            expired,
+            4,
+            lease_expires_at=NOW - dt.timedelta(seconds=1),
+        )
+        _assignment(campaign, completed, 5, state="completed")
+        assert diagnostic_only.measured_rate == 10_000_000
+        database.session.commit()
+
+    response = status_client.get("/")
+    assert response.status_code == 200
+    assert "2.00 million candidates/s" in response.text
+    assert "2,001,200 candidates/s exact" in response.text
+    assert "1.20 thousand candidates/s" in response.text
+    assert "2,000,000 exact" in response.text
+    assert "CPU" in response.text
+    assert "CUDA" in response.text
+    assert "FPGA" not in response.text
+    assert "HIP" not in response.text
+    assert "SYCL" not in response.text
+    assert "<strong>3</strong><span>Historical peak: 7</span>" in response.text
+
+
+def test_active_unbenchmarked_executor_reports_rate_as_unavailable(
+    status_app, status_client
+) -> None:
+    with status_app.app_context():
+        campaign = _campaign()
+        executor = _executor(backend_kind="hip", measured_rate=None)
+        _assignment(campaign, executor, 0)
+        database.session.commit()
+
+    response = status_client.get("/")
+    assert "Rate unavailable" in response.text
+    assert "Active work has no current benchmark estimate" in response.text
+    assert "Estimated rate by backend" not in response.text
+
+
+def test_candidate_and_contributor_rendering_preserves_public_privacy(
+    status_app, status_client
+) -> None:
+    named_node_id = uuid.UUID("11111111-2222-4333-8444-555555555555")
+    hidden_node_id = uuid.UUID("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
+    private_fingerprint = "cpu-private-configuration"
+    withheld_key = bytes.fromhex("00112233445566")
+    disclosed_key = bytes.fromhex("10213243546576")
+
+    with status_app.app_context():
+        campaign = _campaign()
+        contributor = _executor(
+            backend_kind="cpu",
+            measured_rate=10_000,
+            public_name="Project CPU",
+            node_id=named_node_id,
+        )
+        anonymous_contributor = _executor(
+            backend_kind="cuda",
+            measured_rate=20_000,
+            node_id=hidden_node_id,
+        )
+        hidden = _executor(
+            backend_kind="fpga",
+            measured_rate=30_000,
+            public_name="Registered but hidden",
+        )
+        first_assignment = _assignment(campaign, contributor, 0, state="completed")
+        second_assignment = _assignment(
+            campaign, anonymous_contributor, 1, state="completed"
+        )
+        _assignment(campaign, hidden, 2)
+        database.session.add_all(
+            [
+                CompletionResult(
+                    assignment=first_assignment,
+                    outcome="candidate_reported",
+                    candidates_tested=1_234_567,
+                    elapsed_ms=10_000,
+                    accepted=True,
+                    validated_at=NOW,
+                ),
+                CompletionResult(
+                    assignment=second_assignment,
+                    outcome="not_found",
+                    candidates_tested=1_234_567,
+                    elapsed_ms=10_000,
+                    accepted=True,
+                    validated_at=NOW,
+                ),
+                CandidateReport(
+                    assignment_id=first_assignment.id,
+                    candidate_key=withheld_key,
+                    fibre_group=0,
+                    verification_state="verified",
+                    disclosed_at=None,
+                    received_at=NOW,
+                ),
+            ]
+        )
+        database.session.commit()
+
+    withheld = status_client.get("/")
+    assert "Verified candidate found" in withheld.text
+    assert "Details remain private until the planned disclosure" in withheld.text
+    assert withheld_key.hex() not in withheld.text
+    assert "Project CPU" in withheld.text
+    assert "aaaaaaaa…eeee" in withheld.text
+    assert "Registered but hidden" not in withheld.text
+    assert str(named_node_id) not in withheld.text
+    assert str(hidden_node_id) not in withheld.text
+    assert private_fingerprint not in withheld.text
+
+    with status_app.app_context():
+        database.session.add(
+            CandidateReport(
+                assignment_id=first_assignment.id,
+                candidate_key=disclosed_key,
+                fibre_group=0,
+                verification_state="verified",
+                disclosed_at=NOW,
+                received_at=NOW + dt.timedelta(seconds=1),
+            )
+        )
+        database.session.commit()
+
+    disclosed = status_client.get("/")
+    assert disclosed_key.hex() in disclosed.text
+    assert withheld_key.hex() not in disclosed.text
+    assert "Additional verified candidate details remain private" in disclosed.text
+
+
+def test_dashboard_query_count_is_independent_of_contributor_count(
+    status_app, status_client
+) -> None:
+    with status_app.app_context():
+        campaign = _campaign()
+        for index in range(8):
+            executor = _executor(
+                backend_kind="cpu",
+                measured_rate=1_000 + index,
+                public_name=f"Contributor {index}",
+            )
+            assignment = _assignment(campaign, executor, index, state="completed")
+            database.session.add(
+                CompletionResult(
+                    assignment=assignment,
+                    outcome="not_found",
+                    candidates_tested=1_234_567,
+                    elapsed_ms=10_000,
+                    accepted=True,
+                    validated_at=NOW,
+                )
+            )
+        database.session.commit()
+
+    statements = []
+
+    def record_statement(*_args) -> None:
+        statements.append(1)
+
+    engine = status_app.extensions["keysearcher_database"].engine
+    event.listen(engine, "before_cursor_execute", record_statement)
+    try:
+        response = status_client.get("/")
+    finally:
+        event.remove(engine, "before_cursor_execute", record_statement)
+
+    assert response.status_code == 200
+    assert len(statements) == 4
+    assert "Contributor 7" in response.text
