@@ -17,6 +17,8 @@ remain withheld.
 Administration uses explicit, audited Flask CLI commands over SSH. The browser
 surface is public and read-only, avoiding a second administrator authentication
 and mutation boundary for the initial single-operator deployment.
+Use `node-name-set` and `node-name-clear` to control the optional contributor
+name shown after a node submits accepted work.
 
 ## Documentation
 

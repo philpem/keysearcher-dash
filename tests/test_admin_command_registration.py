@@ -27,6 +27,8 @@ def test_administration_command_names_are_stable(app) -> None:
         "executor-untrust",
         "lease-expire",
         "node-list",
+        "node-name-clear",
+        "node-name-set",
         "node-revoke",
         "protocol-retention-prune",
         "validation-event-list",
