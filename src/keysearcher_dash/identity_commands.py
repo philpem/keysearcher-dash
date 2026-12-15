@@ -1,6 +1,5 @@
 """Node and executor inspection, trust and revocation commands."""
 
-import unicodedata
 import uuid
 
 import click
@@ -21,6 +20,7 @@ from keysearcher_dash.models import (
     Node,
     WorkUnit,
 )
+from keysearcher_dash.public_profiles import public_node_name, validate_public_name
 from keysearcher_dash.telemetry import active_executors
 
 
@@ -29,13 +29,15 @@ def _validate_public_name(
 ) -> str:
     """Validate a Click public-name argument before it reaches durable state."""
 
-    if not value or value != value.strip():
+    if value != value.strip():
         raise click.BadParameter("must be non-empty without surrounding whitespace")
-    if len(value) > 80:
-        raise click.BadParameter("must contain at most 80 characters")
-    if any(unicodedata.category(character).startswith("C") for character in value):
-        raise click.BadParameter("must not contain Unicode control characters")
-    return value
+    try:
+        validated = validate_public_name(value)
+    except ValueError as error:
+        raise click.BadParameter(str(error)) from error
+    if validated is None:
+        raise click.BadParameter("must be non-empty without surrounding whitespace")
+    return validated
 
 
 @click.command("executor-trust")
@@ -76,22 +78,39 @@ def executor_untrust(executor_id: uuid.UUID) -> None:
 
 @click.command("node-list")
 @click.option(
-    "--active-campaign",
+    "--campaign",
+    "campaign_slug",
+    metavar="SLUG",
+    help="Show nodes assigned work in the named campaign.",
+)
+@click.option(
+    "--all-campaigns",
     is_flag=True,
-    help="Show only nodes assigned work in the active campaign.",
+    help="Show every registered node, including nodes outside campaigns.",
 )
 @with_appcontext
-def node_list(active_campaign: bool) -> None:
-    """List node identity and contribution state without credentials."""
+def node_list(campaign_slug: str | None, all_campaigns: bool) -> None:
+    """List nodes in the current campaign by default, without credentials."""
 
-    campaign = database.session.scalar(
-        select(Campaign).where(Campaign.state == "active").limit(1)
-    )
-    if active_campaign and campaign is None:
-        raise click.ClickException("no active campaign exists")
+    if campaign_slug is not None and all_campaigns:
+        raise click.UsageError("--campaign and --all-campaigns are mutually exclusive")
+    if campaign_slug is None and not all_campaigns:
+        campaign = database.session.scalar(
+            select(Campaign).where(Campaign.state == "active").limit(1)
+        )
+        if campaign is None:
+            raise click.ClickException("no active campaign exists")
+    elif campaign_slug is not None:
+        campaign = database.session.scalar(
+            select(Campaign).where(Campaign.slug == campaign_slug)
+        )
+        if campaign is None:
+            raise click.ClickException(f"campaign does not exist: {campaign_slug}")
+    else:
+        campaign = None
 
     query = select(Node).options(selectinload(Node.executors))
-    if active_campaign:
+    if campaign is not None:
         query = (
             query.join(Executor, Executor.node_id == Node.id)
             .join(Assignment, Assignment.executor_id == Executor.id)
@@ -112,7 +131,8 @@ def node_list(active_campaign: bool) -> None:
             )
         }
     click.echo(
-        "node_id\tpublic_name\texecutors\ttrusted_executors\tactive_executors\t"
+        "node_id\tpublic_name\tuser_name\tadmin_name_override\t"
+        "executors\ttrusted_executors\tactive_executors\t"
         "active_trusted_executors\tregistered_at\trevoked_at\t"
         "first_accepted_result_at"
     )
@@ -122,7 +142,14 @@ def node_list(active_campaign: bool) -> None:
             if node.first_accepted_result_at
             else "-"
         )
-        public_name = terminal_field(node.public_name) if node.public_name else "-"
+        effective_name = public_node_name(node)
+        public_name = terminal_field(effective_name) if effective_name else "-"
+        user_name = terminal_field(node.public_name) if node.public_name else "-"
+        admin_name = (
+            terminal_field(node.administrator_name_override)
+            if node.administrator_name_override
+            else "-"
+        )
         trusted_count = sum(executor.trusted for executor in node.executors)
         active_count = sum(
             executor.id in active_executor_ids for executor in node.executors
@@ -132,7 +159,8 @@ def node_list(active_campaign: bool) -> None:
             for executor in node.executors
         )
         click.echo(
-            f"{node.id}\t{public_name}\t{len(node.executors)}\t"
+            f"{node.id}\t{public_name}\t{user_name}\t{admin_name}\t"
+            f"{len(node.executors)}\t"
             f"{trusted_count}\t{active_count}\t{active_trusted_count}\t"
             f"{node.registered_at.isoformat()}\t"
             f"{node.revoked_at.isoformat() if node.revoked_at else '-'}\t"
@@ -190,63 +218,100 @@ def node_untrust(node_id: uuid.UUID) -> None:
     _set_node_executor_trust(node_id, trusted=False)
 
 
-@click.command("node-name-set")
+@click.command("node-profile-name-set")
 @click.argument("node_id", type=click.UUID)
 @click.argument("public_name", callback=_validate_public_name)
 @with_appcontext
 def node_name_set(node_id: uuid.UUID, public_name: str) -> None:
-    """Set the contributor name shown for a node with accepted work."""
+    """Set an administrator name which overrides the owner's saved name."""
 
     node = database.session.get(Node, node_id, with_for_update=True)
     if node is None:
         raise click.ClickException(f"node does not exist: {node_id}")
-    if node.public_name == public_name:
-        click.echo(f"node public name is already set: {node_id}")
+    if node.administrator_name_override == public_name:
+        click.echo(f"node administrator name override is already set: {node_id}")
         return
-    previous_name = node.public_name
-    node.public_name = public_name
+    previous_name = node.administrator_name_override
+    node.administrator_name_override = public_name
     record_administrative_event(
-        "node_public_name_changed",
+        "node_public_profile_moderated",
         node.id,
-        {"previous_name": previous_name, "new_name": public_name},
+        {
+            "action": "name_override_set",
+            "previous_name": previous_name,
+            "new_name": public_name,
+        },
     )
     database.session.commit()
-    click.echo(f"set public name for {node.id}: {public_name}")
+    click.echo(f"set administrator name override for {node.id}: {public_name}")
 
 
-@click.command("node-name-clear")
+@click.command("node-profile-name-clear")
 @click.argument("node_id", type=click.UUID)
 @with_appcontext
 def node_name_clear(node_id: uuid.UUID) -> None:
-    """Return a contributor node to its shortened public identifier."""
+    """Remove the administrator override and reveal the owner's saved name."""
 
     node = database.session.get(Node, node_id, with_for_update=True)
     if node is None:
         raise click.ClickException(f"node does not exist: {node_id}")
-    if node.public_name is None:
-        click.echo(f"node public name is already clear: {node_id}")
+    if node.administrator_name_override is None:
+        click.echo(f"node administrator name override is already clear: {node_id}")
         return
-    previous_name = node.public_name
-    node.public_name = None
+    previous_name = node.administrator_name_override
+    node.administrator_name_override = None
     record_administrative_event(
-        "node_public_name_changed",
+        "node_public_profile_moderated",
         node.id,
-        {"previous_name": previous_name, "new_name": None},
+        {
+            "action": "name_override_cleared",
+            "previous_name": previous_name,
+            "new_name": None,
+        },
     )
     database.session.commit()
-    click.echo(f"cleared public name for {node.id}")
+    click.echo(f"cleared administrator name override for {node.id}")
 
 
 @click.command("executor-list")
-@click.option("--node", "node_id", type=click.UUID)
+@click.argument("executor_id", required=False, type=click.UUID)
+@click.option("--all", "list_all", is_flag=True, help="List campaign executors.")
+@click.option(
+    "--all-campaigns",
+    is_flag=True,
+    help="With --all, include every registered executor.",
+)
 @with_appcontext
-def executor_list(node_id: uuid.UUID | None) -> None:
-    """List compute backends and their trust and benchmark state."""
+def executor_list(
+    executor_id: uuid.UUID | None, list_all: bool, all_campaigns: bool
+) -> None:
+    """Inspect one executor, or explicitly list a campaign-scoped set."""
+
+    if executor_id is None and not list_all:
+        raise click.UsageError("provide an EXECUTOR_ID or --all")
+    if executor_id is not None and list_all:
+        raise click.UsageError("provide an EXECUTOR_ID or --all")
+    if all_campaigns and not list_all:
+        raise click.UsageError("--all-campaigns requires --all")
 
     query = select(Executor).order_by(Executor.registered_at, Executor.id)
-    if node_id is not None:
-        query = query.where(Executor.node_id == node_id)
+    if executor_id is not None:
+        query = query.where(Executor.id == executor_id)
+    elif not all_campaigns:
+        campaign = database.session.scalar(
+            select(Campaign).where(Campaign.state == "active").limit(1)
+        )
+        if campaign is None:
+            raise click.ClickException("no active campaign exists")
+        query = (
+            query.join(Assignment, Assignment.executor_id == Executor.id)
+            .join(WorkUnit, WorkUnit.id == Assignment.work_unit_id)
+            .where(WorkUnit.campaign_id == campaign.id)
+            .distinct()
+        )
     executors = database.session.scalars(query).all()
+    if executor_id is not None and not executors:
+        raise click.ClickException(f"executor does not exist: {executor_id}")
     click.echo(
         "executor_id\tnode_id\tbackend\tworker_version\tbackend_version\t"
         "configuration_fingerprint\tmeasured_rate\tgeneration\ttrusted\t"

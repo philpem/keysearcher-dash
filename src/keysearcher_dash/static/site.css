@@ -230,6 +230,24 @@ body {
   outline-offset: 3px;
 }
 
+.contributor-description {
+  display: block;
+  margin-top: 0.2rem;
+  color: var(--site-muted);
+  font-size: 0.88rem;
+  font-weight: 400;
+}
+
+.processor-row > * {
+  background: #0b1726;
+  font-size: 0.9rem;
+}
+
+.processor-detail {
+  padding-left: 2rem !important;
+  color: var(--site-muted);
+}
+
 footer {
   background: #091522;
 }

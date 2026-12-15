@@ -2,9 +2,10 @@
 
 Only aggregate campaign state and nodes with accepted work are shown. Candidate
 bytes, credentials, executor identifiers, trust decisions and nodes that merely
-registered remain private. Contributing nodes disclose backend categories and
-combined effective rate. Current activity is derived from live leases; the
-scheduler-owned campaign aggregate supplies historical peak concurrency.
+registered remain private. Contributing nodes disclose owner-provided profile
+text plus worker-reported processor models and rates. Current activity is
+derived from live leases; the scheduler-owned campaign aggregate supplies
+historical peak concurrency.
 """
 
 import datetime as dt
@@ -58,11 +59,22 @@ _TEST_PREVIEW_SESSION_KEY = "test_preview_authorization"
 
 
 @dataclass(frozen=True)
+class ProcessorStatus:
+    """Public presentation of one independently scheduled processor."""
+
+    backend_label: str
+    hardware_model: str | None
+    current_rate: int | None
+
+
+@dataclass(frozen=True)
 class ContributorStatus:
     """Public, consent-aware statistics for one contributing node."""
 
     display_name: str
+    public_description: str | None
     backend_labels: tuple[str, ...]
+    processors: tuple[ProcessorStatus, ...]
     combined_current_rate: int | None
     accepted_assignments: int
     accepted_candidates: int
@@ -75,35 +87,62 @@ class _ContributorAggregate:
 
     node_id: uuid.UUID
     public_name: str | None
+    public_description: str | None
     backend_kinds: set[str] = field(default_factory=set)
+    processors: list[tuple[str, uuid.UUID, ProcessorStatus]] = field(
+        default_factory=list
+    )
     effective_rate: int = 0
     has_effective_rate: bool = False
     accepted_assignments: int = 0
     accepted_candidates: int = 0
     last_result_at: dt.datetime | None = None
 
-    def add_executor(
+    def add_contribution(
         self,
         *,
-        backend_kind: str,
-        current_rate: int | None,
-        maximum_effective_rate: int,
         assignment_count: int,
         candidate_count: int,
         completed_at: dt.datetime,
     ) -> None:
-        """Add one contributing executor and its accepted campaign totals."""
+        """Add accepted campaign totals from one executor."""
 
-        self.backend_kinds.add(backend_kind)
-        if current_rate is not None:
-            self.effective_rate += effective_executor_rate(
-                current_rate, maximum_effective_rate
-            )
-            self.has_effective_rate = True
         self.accepted_assignments += assignment_count
         self.accepted_candidates += candidate_count
         if self.last_result_at is None or completed_at > self.last_result_at:
             self.last_result_at = completed_at
+
+    def add_processor(
+        self,
+        *,
+        executor_id: uuid.UUID,
+        backend_kind: str,
+        hardware_model: str | None,
+        current_rate: int | None,
+        maximum_effective_rate: int,
+    ) -> None:
+        """Add one campaign-participating processor and its current rate."""
+
+        self.backend_kinds.add(backend_kind)
+        effective_rate = (
+            effective_executor_rate(current_rate, maximum_effective_rate)
+            if current_rate is not None
+            else None
+        )
+        self.processors.append(
+            (
+                backend_kind,
+                executor_id,
+                ProcessorStatus(
+                    backend_label=BACKEND_KIND_PUBLIC_LABELS[backend_kind],
+                    hardware_model=hardware_model,
+                    current_rate=effective_rate,
+                ),
+            )
+        )
+        if effective_rate is not None:
+            self.effective_rate += effective_rate
+            self.has_effective_rate = True
 
 
 def _contributor_sort_key(
@@ -194,7 +233,7 @@ def _contributors(
     active_executors: tuple[ActiveExecutor, ...],
     maximum_effective_rate: int,
 ) -> list[ContributorStatus]:
-    """Return contributors with rates limited to their currently active backends."""
+    """Return accepted contributors and campaign-participating processors."""
 
     current_rates = {
         executor.executor_id: executor.measured_rate for executor in active_executors
@@ -204,6 +243,8 @@ def _contributors(
         select(
             Node.id,
             Node.public_name,
+            Node.public_description,
+            Node.administrator_name_override,
             Executor.id,
             Executor.backend_kind,
             func.count(CompletionResult.id),
@@ -221,34 +262,67 @@ def _contributors(
         .group_by(
             Node.id,
             Node.public_name,
+            Node.public_description,
+            Node.administrator_name_override,
             Executor.id,
             Executor.backend_kind,
         )
     ).all()
 
     aggregates: dict[uuid.UUID, _ContributorAggregate] = {}
+    accepted_executor_ids: set[uuid.UUID] = set()
     for row in rows:
         (
             node_id,
             public_name,
+            public_description,
+            administrator_name_override,
             executor_id,
             backend_kind,
             assignment_count,
             candidate_count,
             completed_at,
         ) = row
+        accepted_executor_ids.add(executor_id)
+        effective_name = administrator_name_override or public_name
         aggregate = aggregates.setdefault(
             node_id,
-            _ContributorAggregate(node_id=node_id, public_name=public_name),
+            _ContributorAggregate(
+                node_id=node_id,
+                public_name=effective_name,
+                public_description=public_description,
+            ),
         )
-        aggregate.add_executor(
-            backend_kind=backend_kind,
-            current_rate=current_rates.get(executor_id),
-            maximum_effective_rate=maximum_effective_rate,
+        aggregate.add_contribution(
             assignment_count=assignment_count,
             candidate_count=candidate_count,
             completed_at=completed_at,
         )
+
+    # Once a node has accepted work, disclose processors which either accepted
+    # work in this campaign or currently hold a live campaign lease. This shows
+    # newly added active processors without accumulating obsolete registrations.
+    participating_executor_ids = accepted_executor_ids | set(current_rates)
+    if aggregates and participating_executor_ids:
+        processor_rows = database.session.execute(
+            select(
+                Executor.id,
+                Executor.node_id,
+                Executor.backend_kind,
+                Executor.hardware_model,
+            ).where(
+                Executor.node_id.in_(aggregates),
+                Executor.id.in_(participating_executor_ids),
+            )
+        ).all()
+        for executor_id, node_id, backend_kind, hardware_model in processor_rows:
+            aggregates[node_id].add_processor(
+                executor_id=executor_id,
+                backend_kind=backend_kind,
+                hardware_model=hardware_model,
+                current_rate=current_rates.get(executor_id),
+                maximum_effective_rate=maximum_effective_rate,
+            )
 
     contributors = []
     for aggregate in sorted(aggregates.values(), key=_contributor_sort_key):
@@ -262,10 +336,18 @@ def _contributors(
             ContributorStatus(
                 display_name=aggregate.public_name
                 or _redacted_node_id(aggregate.node_id),
+                public_description=aggregate.public_description,
                 backend_labels=tuple(
                     BACKEND_KIND_PUBLIC_LABELS[kind]
                     for kind in BACKEND_KINDS
                     if kind in aggregate.backend_kinds
+                ),
+                processors=tuple(
+                    processor
+                    for _kind, _executor_id, processor in sorted(
+                        aggregate.processors,
+                        key=lambda item: (BACKEND_KINDS.index(item[0]), item[1]),
+                    )
                 ),
                 combined_current_rate=(
                     aggregate.effective_rate if aggregate.has_effective_rate else None

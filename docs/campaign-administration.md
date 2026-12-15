@@ -62,7 +62,7 @@ executors and audit trail:
 
 ```sh
 ./deploy/admin.sh campaign-list
-./deploy/admin.sh executor-list
+./deploy/admin.sh executor-list --all --all-campaigns
 ./deploy/admin.sh administrative-event-list
 ```
 
@@ -76,12 +76,13 @@ Publication and withdrawal are audited operations:
 ./deploy/admin.sh administrative-event-list
 ```
 
-Contributor names are optional and appear only after the node submits accepted
-work. Set or clear a name through the audited administration boundary:
+Contributors may save an optional public name and description. Administrators
+can replace a displayed name without changing the owner's saved value, then
+clear that override to restore the owner's name. These operations are audited:
 
 ```sh
-./deploy/admin.sh node-name-set NODE_UUID "Public contributor name"
-./deploy/admin.sh node-name-clear NODE_UUID
+./deploy/admin.sh node-profile-name-set NODE_UUID "Replacement public name"
+./deploy/admin.sh node-profile-name-clear NODE_UUID
 ./deploy/admin.sh administrative-event-list
 ```
 
@@ -197,7 +198,7 @@ Run each project-controlled client once with `--register-only`, then inspect the
 registered executors:
 
 ```sh
-./deploy/admin.sh executor-list
+./deploy/admin.sh executor-list --all --all-campaigns
 ./deploy/admin.sh diagnostic-result-list --executor EXECUTOR_UUID
 ```
 
@@ -218,7 +219,8 @@ When every backend registered to a controlled node should be authoritative,
 review the node and apply the decision to its current executors together:
 
 ```sh
-./deploy/admin.sh executor-list --node NODE_UUID
+./deploy/admin.sh node-list --all-campaigns
+./deploy/admin.sh executor-list EXECUTOR_UUID
 ./deploy/admin.sh node-trust NODE_UUID
 ```
 
@@ -307,7 +309,7 @@ state:
 
 ```sh
 ./deploy/admin.sh campaign-status cmd05-recovery-v2
-./deploy/admin.sh executor-list
+./deploy/admin.sh executor-list --all
 ./deploy/admin.sh diagnostic-result-list --executor EXECUTOR_UUID
 ./deploy/admin.sh validation-event-list --campaign cmd05-recovery-v2
 ./deploy/admin.sh candidate-list --campaign cmd05-recovery-v2 --all-reports
@@ -482,8 +484,11 @@ Use these commands to inspect identity, health and provenance:
 
 ```sh
 ./deploy/admin.sh node-list
-./deploy/admin.sh node-list --active-campaign
-./deploy/admin.sh executor-list
+./deploy/admin.sh node-list --campaign CAMPAIGN_SLUG
+./deploy/admin.sh node-list --all-campaigns
+./deploy/admin.sh executor-list EXECUTOR_UUID
+./deploy/admin.sh executor-list --all
+./deploy/admin.sh executor-list --all --all-campaigns
 ./deploy/admin.sh diagnostic-result-list --executor EXECUTOR_UUID
 ```
 
@@ -496,10 +501,12 @@ Trust and untrust affect authoritative validation but do not erase evidence:
 ./deploy/admin.sh node-untrust NODE_UUID
 ```
 
-`node-list --active-campaign` omits nodes that have never received work from the
-active campaign. Its executor counts show how many registered executors are
-trusted, how many currently hold live campaign leases and whether those active
-executors are trusted.
+`node-list` defaults to the active campaign and omits nodes which have never
+received its work. `--campaign` selects another campaign; `--all-campaigns`
+includes every registered node. `executor-list` requires an exact executor UUID
+or `--all`. The latter defaults to the active campaign, while adding
+`--all-campaigns` includes every registered executor. Campaign-scoped executor
+lists contain executors which have actually received work from that campaign.
 
 Revoke a compromised node credential explicitly:
 

@@ -268,7 +268,7 @@ do not need to reproduce Compose arguments or database configuration:
 cd /srv/keysearcher
 ./deploy/admin.sh campaign-list
 ./deploy/admin.sh campaign-status CAMPAIGN_SLUG
-./deploy/admin.sh executor-list
+./deploy/admin.sh executor-list --all
 ./deploy/admin.sh diagnostic-result-list --executor EXECUTOR_UUID
 ./deploy/admin.sh assignment-result-list --campaign CAMPAIGN_SLUG \
   --backend hip --fingerprint CONFIGURATION_FINGERPRINT --accepted-only

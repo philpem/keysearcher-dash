@@ -132,6 +132,7 @@ def _registered_executor(
     assert executor.status_code == 201
     assert executor.json["backend_version"] == "cpu-test-v1"
     assert executor.json["configuration_fingerprint"] == "cpu-test-v1.threads-1"
+    assert executor.json["hardware_model"] == "Test CPU"
     benchmark = client.post(
         f"/api/worker/v1/nodes/{node_id}/executors/{executor_id}/benchmark",
         json={"candidates_per_second": 1},
@@ -149,6 +150,7 @@ def _executor_registration(
     worker_version: str = "integration-test",
     backend_version: str = "cpu-test-v1",
     configuration_fingerprint: str = "cpu-test-v1.threads-1",
+    hardware_model: str = "Test CPU",
 ) -> dict[str, str]:
     """Return the complete executor identity claimed by integration workers."""
 
@@ -157,6 +159,7 @@ def _executor_registration(
         "worker_version": worker_version,
         "backend_version": backend_version,
         "configuration_fingerprint": configuration_fingerprint,
+        "hardware_model": hardware_model,
     }
 
 
@@ -211,6 +214,7 @@ def test_legacy_registration_is_retained_for_rolling_upgrade(postgres_app) -> No
     assert executor.status_code == 201
     assert executor.json["backend_version"] == "legacy-worker"
     assert executor.json["configuration_fingerprint"] == "legacy"
+    assert executor.json["hardware_model"] is None
 
 
 @pytest.mark.parametrize("backend_kind", OPTIONAL_GPU_BACKEND_KINDS)

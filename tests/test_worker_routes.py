@@ -13,6 +13,10 @@ def test_worker_v1_route_map_is_stable(app) -> None:
             "worker_api.get_node",
             {"GET"},
         ),
+        f"{node_path}/profile-claim": (
+            "worker_api.create_profile_claim",
+            {"POST"},
+        ),
         executor_path: (
             "worker_api.register_executor",
             {"PUT"},

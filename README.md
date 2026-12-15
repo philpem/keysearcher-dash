@@ -10,15 +10,15 @@ public status page.
 The public site introduces the project, explains how to join and provides exact
 validated progress, current and historical-peak search rates, active executors,
 and accepted contributor effort. A node is omitted until its first accepted
-result. Opt-in public names are displayed when configured; otherwise only the
-first eight and last four characters of its UUID are shown. Candidate key bytes
-remain withheld.
+result. Owners may provide a public name and description; otherwise only the
+first eight and last four characters of the node UUID are shown. Administrators
+can apply a separate name override without destroying the owner's choice.
+Candidate key bytes remain withheld.
 
-Administration uses explicit, audited Flask CLI commands over SSH. The browser
-surface is public and read-only, avoiding a second administrator authentication
-and mutation boundary for the initial single-operator deployment.
-Use `node-name-set` and `node-name-clear` to control the optional contributor
-name shown after a node submits accepted work.
+Administration uses explicit, audited Flask CLI commands over SSH. A worker can
+issue its owner a one-time secret browser link for editing that node's public
+profile; UUIDs alone never authorize changes. Use `node-profile-name-set` and
+`node-profile-name-clear` to install or remove an administrator name override.
 
 ## Documentation
 

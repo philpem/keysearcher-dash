@@ -267,19 +267,25 @@ def test_node_and_executor_inspection_omits_credentials_and_trust_is_retry_safe(
         database.session.commit()
 
     runner = postgres_app.test_cli_runner()
-    node_listing = runner.invoke(args=["node-list"])
+    default_node_listing = runner.invoke(args=["node-list"])
+    assert default_node_listing.exit_code != 0
+    assert "no active campaign exists" in default_node_listing.output
+    node_listing = runner.invoke(args=["node-list", "--all-campaigns"])
     assert node_listing.exit_code == 0, node_listing.output
     assert str(node_id) in node_listing.output
     assert "staging CPU [31m" in node_listing.output
     assert "staging\nCPU" not in node_listing.output
     assert credential_digest.hex() not in node_listing.output
-    executor_listing = runner.invoke(args=["executor-list", "--node", str(node_id)])
+    executor_listing = runner.invoke(args=["executor-list", str(executor_id)])
     assert executor_listing.exit_code == 0, executor_listing.output
     assert str(executor_id) in executor_listing.output
     assert "admin-test/1 forged-column" in executor_listing.output
     assert "admin-test/1\tforged-column" not in executor_listing.output
     assert "1234" in executor_listing.output
     assert "\t0\tfalse\t" in executor_listing.output
+    missing_executor_selection = runner.invoke(args=["executor-list"])
+    assert missing_executor_selection.exit_code == 2
+    assert "provide an EXECUTOR_ID or --all" in missing_executor_selection.output
     diagnostic_listing = runner.invoke(
         args=["diagnostic-result-list", "--executor", str(executor_id)]
     )
@@ -390,7 +396,7 @@ def test_active_campaign_node_listing_and_batch_trust_are_operational(
         )
         database.session.commit()
 
-    listing = runner.invoke(args=["node-list", "--active-campaign"])
+    listing = runner.invoke(args=["node-list"])
     assert listing.exit_code == 0, listing.output
     assert str(active_node_id) in listing.output
     assert str(inactive_node_id) not in listing.output
@@ -400,6 +406,17 @@ def test_active_campaign_node_listing_and_batch_trust_are_operational(
     )
     assert "\t2\t0\t1\t0\t" in listing.output
 
+    campaign_executors = runner.invoke(args=["executor-list", "--all"])
+    assert campaign_executors.exit_code == 0, campaign_executors.output
+    assert str(active_executor_ids[0]) in campaign_executors.output
+    assert str(active_executor_ids[1]) not in campaign_executors.output
+    assert str(inactive_node_id) not in campaign_executors.output
+
+    all_executors = runner.invoke(args=["executor-list", "--all", "--all-campaigns"])
+    assert all_executors.exit_code == 0, all_executors.output
+    assert str(active_executor_ids[1]) in all_executors.output
+    assert str(inactive_node_id) in all_executors.output
+
     trusted = runner.invoke(args=["node-trust", str(active_node_id)])
     assert trusted.exit_code == 0, trusted.output
     assert "trusted 2 executor(s)" in trusted.output
@@ -407,7 +424,7 @@ def test_active_campaign_node_listing_and_batch_trust_are_operational(
     assert repeated.exit_code == 0, repeated.output
     assert "2 already trusted" in repeated.output
 
-    listing = runner.invoke(args=["node-list", "--active-campaign"])
+    listing = runner.invoke(args=["node-list", "--campaign", "active-node-list"])
     assert "\t2\t2\t1\t1\t" in listing.output
 
     untrusted = runner.invoke(args=["node-untrust", str(active_node_id)])
@@ -426,36 +443,51 @@ def test_active_campaign_node_listing_and_batch_trust_are_operational(
         assert event_types.count("executor_untrusted") == 2
 
 
-def test_public_node_names_are_validated_retry_safe_and_audited(postgres_app) -> None:
-    """Contributor names change only through explicit, safe audit events."""
+def test_public_node_profile_moderation_preserves_owner_input_and_is_audited(
+    postgres_app,
+) -> None:
+    """Name overrides are retry-safe, audited and preserve owner input."""
 
     node_id = uuid.uuid4()
     with postgres_app.app_context():
-        database.session.add(Node(id=node_id, credential_digest=bytes(32)))
+        database.session.add(
+            Node(
+                id=node_id,
+                credential_digest=bytes(32),
+                public_name="Owner's GPU",
+                public_description="Owner-supplied description",
+            )
+        )
         database.session.commit()
 
     runner = postgres_app.test_cli_runner()
-    invalid = runner.invoke(args=["node-name-set", str(node_id), "unsafe\u202ename"])
+    invalid = runner.invoke(
+        args=["node-profile-name-set", str(node_id), "unsafe\u202ename"]
+    )
     assert invalid.exit_code == 2
     assert "must not contain Unicode control characters" in invalid.output
 
-    named = runner.invoke(args=["node-name-set", str(node_id), "Project CUDA"])
+    named = runner.invoke(args=["node-profile-name-set", str(node_id), "Project CUDA"])
     assert named.exit_code == 0, named.output
-    assert f"set public name for {node_id}: Project CUDA" in named.output
-    repeated_name = runner.invoke(args=["node-name-set", str(node_id), "Project CUDA"])
+    assert f"set administrator name override for {node_id}" in named.output
+    repeated_name = runner.invoke(
+        args=["node-profile-name-set", str(node_id), "Project CUDA"]
+    )
     assert repeated_name.exit_code == 0, repeated_name.output
     assert "already set" in repeated_name.output
 
-    cleared = runner.invoke(args=["node-name-clear", str(node_id)])
+    cleared = runner.invoke(args=["node-profile-name-clear", str(node_id)])
     assert cleared.exit_code == 0, cleared.output
-    repeated_clear = runner.invoke(args=["node-name-clear", str(node_id)])
+    repeated_clear = runner.invoke(args=["node-profile-name-clear", str(node_id)])
     assert repeated_clear.exit_code == 0, repeated_clear.output
     assert "already clear" in repeated_clear.output
 
     with postgres_app.app_context():
         node = database.session.get(Node, node_id)
         assert node is not None
-        assert node.public_name is None
+        assert node.public_name == "Owner's GPU"
+        assert node.public_description == "Owner-supplied description"
+        assert node.administrator_name_override is None
         events = list(
             database.session.scalars(
                 select(AdministrativeEvent)
@@ -464,12 +496,20 @@ def test_public_node_names_are_validated_retry_safe_and_audited(postgres_app) ->
             )
         )
         assert [event.event_type for event in events] == [
-            "node_public_name_changed",
-            "node_public_name_changed",
+            "node_public_profile_moderated",
+            "node_public_profile_moderated",
         ]
         assert [json.loads(event.detail) for event in events] == [
-            {"new_name": "Project CUDA", "previous_name": None},
-            {"new_name": None, "previous_name": "Project CUDA"},
+            {
+                "action": "name_override_set",
+                "new_name": "Project CUDA",
+                "previous_name": None,
+            },
+            {
+                "action": "name_override_cleared",
+                "new_name": None,
+                "previous_name": "Project CUDA",
+            },
         ]
 
 

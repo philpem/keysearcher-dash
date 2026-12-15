@@ -61,6 +61,30 @@ paths:
           $ref: "#/components/responses/NotFound"
         "429":
           $ref: "#/components/responses/RateLimited"
+  /nodes/{node_id}/profile-claim:
+    post:
+      operationId: createNodeProfileClaim
+      summary: Create a one-time browser link for editing the node's public profile
+      description: >-
+        Replaces any previously issued link. The returned path contains a
+        high-entropy bearer claim and must be kept private.
+      security:
+        - nodeBearer: []
+      parameters:
+        - $ref: "#/components/parameters/NodeId"
+      responses:
+        "200":
+          description: One-time profile claim created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProfileClaim"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
   /nodes/{node_id}/executors/{executor_id}:
     put:
       operationId: registerExecutor
@@ -452,6 +476,14 @@ components:
             backend correctness. A changed value requires fresh diagnostics.
             Required from current clients; omitted legacy-v1 registrations are
             recorded with an explicit legacy marker.
+        hardware_model:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: '^[A-Za-z0-9][A-Za-z0-9 ._+()@/\-]{0,79}$'
+          description: >-
+            Untrusted public processor product label. It must not contain
+            serial numbers, physical device identifiers, hostnames or paths.
     Executor:
       type: object
       additionalProperties: false
@@ -462,6 +494,7 @@ components:
         - backend_version
         - configuration_fingerprint
         - configuration_generation
+        - hardware_model
         - trusted
       properties:
         executor_id:
@@ -485,8 +518,21 @@ components:
         configuration_generation:
           type: integer
           minimum: 0
+        hardware_model:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 80
         trusted:
           type: boolean
+    ProfileClaim:
+      type: object
+      additionalProperties: false
+      required: [profile_path]
+      properties:
+        profile_path:
+          type: string
+          pattern: '^/nodes/[0-9a-f-]+/profile\?token=[A-Za-z0-9_-]+$'
+          description: One-time same-origin browser path containing a bearer claim.
     Benchmark:
       type: object
       additionalProperties: false
