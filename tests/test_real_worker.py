@@ -108,7 +108,9 @@ def _run_worker(worker: Path, server_url: str, state_path: Path, *options: str) 
         f"stdout:\n{result.stdout}\n"
         f"stderr:\n{result.stderr}"
     )
-    return result.stdout
+    # Human-facing worker records use stderr so stdout remains available for
+    # machine-readable modes. Retain both streams for interoperability checks.
+    return result.stdout + result.stderr
 
 
 def _run_false_negative_simulator(server_url: str) -> dict[str, str]:
@@ -211,7 +213,9 @@ def test_real_worker_and_false_negative_simulator(postgres_app, tmp_path: Path) 
         registration_output = _run_worker(
             worker, server_url, state_path, "--register-only"
         )
-        assert "registered" in registration_output
+        assert "Registered node" in registration_output
+        assert "Name this contributor node:" in registration_output
+        assert "/profile?token=" in registration_output
 
         with postgres_app.app_context():
             executor = database.session.scalar(select(Executor))
@@ -220,11 +224,12 @@ def test_real_worker_and_false_negative_simulator(postgres_app, tmp_path: Path) 
             # valid wire value, not a missing identity; the real client must
             # complete both diagnostics before any fingerprint change occurs.
             assert executor.configuration_generation == 0
+            assert executor.hardware_model is not None
             executor_id = str(executor.id)
         trust = runner.invoke(args=["executor-trust", executor_id])
         assert trust.exit_code == 0, trust.output
 
-        search_output = _run_worker(worker, server_url, state_path)
+        search_output = _run_worker(worker, server_url, state_path, "--once")
         assert "found 1" in search_output
         assert "Passed backend diagnostic known-positive-v2" in search_output
         assert "Passed backend diagnostic known-negative-v2" in search_output
@@ -337,7 +342,7 @@ def test_staging_campaign_a_two_trusted_workers(postgres_app, tmp_path: Path) ->
         for _round in range(2):
             with ThreadPoolExecutor(max_workers=2) as pool:
                 worker_runs = [
-                    pool.submit(_run_worker, worker, server_url, state_path)
+                    pool.submit(_run_worker, worker, server_url, state_path, "--once")
                     for state_path in state_paths
                 ]
                 outputs = [run.result() for run in worker_runs]
