@@ -189,6 +189,7 @@ def test_no_campaign_and_empty_campaign_are_complete_pages(
     assert "0 of" in empty_campaign.text
     assert "No active search work" in empty_campaign.text
     assert "No verified candidate" in empty_campaign.text
+    assert "The search continues." in empty_campaign.text
     assert "No accepted contributions yet" in empty_campaign.text
 
 
