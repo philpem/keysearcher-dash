@@ -1,22 +1,21 @@
 """Bounded in-process abuse throttling for public HTTP entry points.
 
 This is a defense-in-depth limit, not distributed accounting: each Gunicorn
-process owns an independent fixed-window table. Anonymous registration is keyed
-by the Caddy-validated source address, while normal worker traffic is additionally
-keyed by a one-way digest of its bearer credential. The bounded table fails
-closed for previously unseen keys when full, preventing memory-exhaustion attacks.
+process owns independent fixed-window tables. Pre-authentication traffic is keyed
+by the Caddy-validated source address. Successfully authenticated worker traffic
+is also keyed by node identity in a separate table, so attacker-selected bearer
+values cannot exhaust the capacity reserved for legitimate workers. Each bounded
+table fails closed for previously unseen keys when full.
 """
 
-import hashlib
 import math
 import threading
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from flask import Flask, Response, jsonify, request
-
-from keysearcher_dash.authorization import bearer_credential
+from flask import Flask, Response, current_app, jsonify, request
 
 
 @dataclass
@@ -79,6 +78,14 @@ class FixedWindowLimiter:
             del self._windows[key]
 
 
+@dataclass(frozen=True)
+class RateLimiters:
+    """Independent capacity pools for public and authenticated subjects."""
+
+    public: FixedWindowLimiter
+    authenticated_worker: FixedWindowLimiter
+
+
 def _limited_response(retry_after: int) -> Response:
     response = jsonify(
         type="about:blank#rate_limited",
@@ -92,27 +99,37 @@ def _limited_response(retry_after: int) -> Response:
     return response
 
 
-def _credential_subject() -> str | None:
-    credential = bearer_credential(request.headers.get("Authorization", ""))
-    if credential is None:
+def enforce_authenticated_worker_rate_limit(node_id: uuid.UUID) -> Response | None:
+    """Apply the per-node budget after bearer authentication has succeeded."""
+
+    limiters: RateLimiters = current_app.extensions["keysearcher_rate_limiters"]
+    retry_after = limiters.authenticated_worker.acquire(
+        "worker-node",
+        str(node_id),
+        current_app.config["WORKER_CREDENTIAL_REQUESTS_PER_MINUTE"],
+        60,
+    )
+    if retry_after is None:
         return None
-    return hashlib.sha256(credential.encode("utf-8")).hexdigest()
+    return _limited_response(retry_after)
 
 
 def init_rate_limits(app: Flask) -> None:
     """Install worker-API limits using validated application configuration."""
 
-    limiter = FixedWindowLimiter(
-        app.config["RATE_LIMIT_MAXIMUM_KEYS"],
-        app.config["RATE_LIMIT_TIME_PROVIDER"],
+    maximum_keys = app.config["RATE_LIMIT_MAXIMUM_KEYS"]
+    time_provider = app.config["RATE_LIMIT_TIME_PROVIDER"]
+    limiters = RateLimiters(
+        public=FixedWindowLimiter(maximum_keys, time_provider),
+        authenticated_worker=FixedWindowLimiter(maximum_keys, time_provider),
     )
-    app.extensions["keysearcher_rate_limiter"] = limiter
+    app.extensions["keysearcher_rate_limiters"] = limiters
 
     @app.before_request
     def enforce_public_rate_limits() -> Response | None:
         source = request.remote_addr or "unknown"
         if request.method == "POST" and request.path == "/test-access":
-            retry_after = limiter.acquire(
+            retry_after = limiters.public.acquire(
                 "test-password",
                 source,
                 app.config["TEST_PASSWORD_ATTEMPTS_PER_MINUTE"],
@@ -125,7 +142,7 @@ def init_rate_limits(app: Flask) -> None:
         if not request.path.startswith("/api/worker/v1/"):
             return None
 
-        retry_after = limiter.acquire(
+        retry_after = limiters.public.acquire(
             "worker-source",
             source,
             app.config["WORKER_SOURCE_REQUESTS_PER_MINUTE"],
@@ -135,7 +152,7 @@ def init_rate_limits(app: Flask) -> None:
             return _limited_response(retry_after)
 
         if request.method == "POST" and request.path == "/api/worker/v1/nodes":
-            retry_after = limiter.acquire(
+            retry_after = limiters.public.acquire(
                 "registration",
                 source,
                 app.config["NODE_REGISTRATIONS_PER_HOUR"],
@@ -144,14 +161,4 @@ def init_rate_limits(app: Flask) -> None:
             if retry_after is not None:
                 return _limited_response(retry_after)
 
-        credential = _credential_subject()
-        if credential is not None:
-            retry_after = limiter.acquire(
-                "worker-credential",
-                credential,
-                app.config["WORKER_CREDENTIAL_REQUESTS_PER_MINUTE"],
-                60,
-            )
-            if retry_after is not None:
-                return _limited_response(retry_after)
         return None

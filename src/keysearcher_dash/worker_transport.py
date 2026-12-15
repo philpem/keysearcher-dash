@@ -28,6 +28,7 @@ from keysearcher_dash.models import (
     Node,
 )
 from keysearcher_dash.protocol_retention import record_security_event
+from keysearcher_dash.rate_limits import enforce_authenticated_worker_rate_limit
 
 JsonObject = dict[str, Any]
 Mutation = Callable[[], tuple[JsonObject, int]]
@@ -146,6 +147,9 @@ def authenticate_node(node_id: uuid.UUID) -> Node | Response:
     credentials_match = hmac.compare_digest(stored_digest, supplied_digest)
     if node is None or node.revoked_at is not None or not credentials_match:
         return problem(401, "invalid_node_credential", "Authentication required")
+    limited_response = enforce_authenticated_worker_rate_limit(node.id)
+    if limited_response is not None:
+        return limited_response
     g.worker_node = node
     return node
 

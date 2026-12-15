@@ -1,7 +1,13 @@
 """Deterministic worker-API abuse-limit tests."""
 
+import base64
+import hmac
+import uuid
+
 from keysearcher_dash import create_app
-from keysearcher_dash.rate_limits import FixedWindowLimiter, _credential_subject
+from keysearcher_dash.database import database
+from keysearcher_dash.models import Base, Node
+from keysearcher_dash.rate_limits import FixedWindowLimiter
 
 
 class FixedMonotonicClock:
@@ -24,7 +30,9 @@ def _limited_app(monkeypatch, clock: FixedMonotonicClock):
         {
             "TESTING": True,
             "RATE_LIMIT_TIME_PROVIDER": clock,
+            "RATE_LIMIT_MAXIMUM_KEYS": 2,
             "NODE_REGISTRATIONS_PER_HOUR": 2,
+            "WORKER_CREDENTIAL_REQUESTS_PER_MINUTE": 2,
             "TEST_PASSWORD": "test password",
             "TEST_PASSWORD_ATTEMPTS_PER_MINUTE": 2,
         }
@@ -97,15 +105,42 @@ def test_new_subject_fails_closed_when_key_table_is_full() -> None:
     assert limiter.acquire("worker", "second", 10, 60) is None
 
 
-def test_credential_subject_uses_case_insensitive_bearer_syntax(app) -> None:
-    """Authentication-equivalent schemes must share one credential throttle."""
+def test_only_authenticated_nodes_consume_worker_subject_capacity(monkeypatch) -> None:
+    """Attacker-selected bearer values cannot crowd out a valid node subject."""
 
-    subjects = []
-    for scheme in ("Bearer", "bearer", "BEARER"):
-        with app.test_request_context(
-            "/api/worker/v1/test",
-            headers={"Authorization": f"{scheme} credential"},
-        ):
-            subjects.append(_credential_subject())
-    assert subjects[0] is not None
-    assert subjects == [subjects[0], subjects[0], subjects[0]]
+    clock = FixedMonotonicClock()
+    application = _limited_app(monkeypatch, clock)
+    client = application.test_client()
+    node_id = uuid.uuid4()
+    credential_bytes = bytes(range(32))
+    credential = base64.urlsafe_b64encode(credential_bytes).decode().rstrip("=")
+
+    with application.app_context():
+        Base.metadata.create_all(database.state.engine)
+        database.session.add(
+            Node(
+                id=node_id,
+                credential_digest=hmac.digest(
+                    application.config["NODE_CREDENTIAL_PEPPER"],
+                    credential_bytes,
+                    "sha256",
+                ),
+            )
+        )
+        database.session.commit()
+
+    path = f"/api/worker/v1/nodes/{node_id}"
+    for index in range(10):
+        invalid = client.get(
+            path,
+            headers={"Authorization": f"Bearer invalid-{index}"},
+        )
+        assert invalid.status_code == 401
+
+    authorization = {"Authorization": f"bEaReR {credential}"}
+    assert client.get(path, headers=authorization).status_code == 200
+    assert client.get(path, headers=authorization).status_code == 200
+    refused = client.get(path, headers=authorization)
+    assert refused.status_code == 429
+    assert refused.headers["Retry-After"] == "60"
+    application.extensions["keysearcher_database"].engine.dispose()
