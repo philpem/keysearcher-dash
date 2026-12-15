@@ -7,6 +7,7 @@ import click
 from flask import Flask, current_app
 from flask.cli import with_appcontext
 from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 
 from keysearcher_dash.command_support import (
     record_administrative_event,
@@ -14,9 +15,13 @@ from keysearcher_dash.command_support import (
 )
 from keysearcher_dash.database import database
 from keysearcher_dash.models import (
+    Assignment,
+    Campaign,
     Executor,
     Node,
+    WorkUnit,
 )
+from keysearcher_dash.telemetry import active_executors
 
 
 def _validate_public_name(
@@ -70,15 +75,46 @@ def executor_untrust(executor_id: uuid.UUID) -> None:
 
 
 @click.command("node-list")
+@click.option(
+    "--active-campaign",
+    is_flag=True,
+    help="Show only nodes assigned work in the active campaign.",
+)
 @with_appcontext
-def node_list() -> None:
+def node_list(active_campaign: bool) -> None:
     """List node identity and contribution state without credentials."""
 
-    nodes = database.session.scalars(
-        select(Node).order_by(Node.registered_at, Node.id)
-    ).all()
+    campaign = database.session.scalar(
+        select(Campaign).where(Campaign.state == "active").limit(1)
+    )
+    if active_campaign and campaign is None:
+        raise click.ClickException("no active campaign exists")
+
+    query = select(Node).options(selectinload(Node.executors))
+    if active_campaign:
+        query = (
+            query.join(Executor, Executor.node_id == Node.id)
+            .join(Assignment, Assignment.executor_id == Executor.id)
+            .join(WorkUnit, WorkUnit.id == Assignment.work_unit_id)
+            .where(WorkUnit.campaign_id == campaign.id)
+            .distinct()
+        )
+    nodes = database.session.scalars(query.order_by(Node.registered_at, Node.id)).all()
+
+    active_executor_ids = set()
+    if campaign is not None:
+        active_executor_ids = {
+            executor.executor_id
+            for executor in active_executors(
+                database.session,
+                campaign.id,
+                current_app.config["TIME_PROVIDER"](),
+            )
+        }
     click.echo(
-        "node_id\tpublic_name\tregistered_at\trevoked_at\tfirst_accepted_result_at"
+        "node_id\tpublic_name\texecutors\ttrusted_executors\tactive_executors\t"
+        "active_trusted_executors\tregistered_at\trevoked_at\t"
+        "first_accepted_result_at"
     )
     for node in nodes:
         accepted_at = (
@@ -87,12 +123,71 @@ def node_list() -> None:
             else "-"
         )
         public_name = terminal_field(node.public_name) if node.public_name else "-"
+        trusted_count = sum(executor.trusted for executor in node.executors)
+        active_count = sum(
+            executor.id in active_executor_ids for executor in node.executors
+        )
+        active_trusted_count = sum(
+            executor.id in active_executor_ids and executor.trusted
+            for executor in node.executors
+        )
         click.echo(
-            f"{node.id}\t{public_name}\t"
+            f"{node.id}\t{public_name}\t{len(node.executors)}\t"
+            f"{trusted_count}\t{active_count}\t{active_trusted_count}\t"
             f"{node.registered_at.isoformat()}\t"
             f"{node.revoked_at.isoformat() if node.revoked_at else '-'}\t"
             f"{accepted_at}"
         )
+
+
+def _set_node_executor_trust(node_id: uuid.UUID, *, trusted: bool) -> None:
+    """Apply one reviewed trust decision to every current executor on a node."""
+
+    node = database.session.get(Node, node_id, with_for_update=True)
+    if node is None:
+        raise click.ClickException(f"node does not exist: {node_id}")
+    executors = database.session.scalars(
+        select(Executor)
+        .where(Executor.node_id == node_id)
+        .order_by(Executor.registered_at, Executor.id)
+        .with_for_update()
+    ).all()
+    if not executors:
+        raise click.ClickException(f"node has no registered executors: {node_id}")
+
+    changed = 0
+    event_type = "executor_trusted" if trusted else "executor_untrusted"
+    for executor in executors:
+        if executor.trusted == trusted:
+            continue
+        executor.trusted = trusted
+        record_administrative_event(event_type, executor.id)
+        changed += 1
+    database.session.commit()
+
+    state = "trusted" if trusted else "untrusted"
+    unchanged = len(executors) - changed
+    click.echo(
+        f"{state} {changed} executor(s) for node {node_id}; {unchanged} already {state}"
+    )
+
+
+@click.command("node-trust")
+@click.argument("node_id", type=click.UUID)
+@with_appcontext
+def node_trust(node_id: uuid.UUID) -> None:
+    """Trust all executors currently registered to one controlled node."""
+
+    _set_node_executor_trust(node_id, trusted=True)
+
+
+@click.command("node-untrust")
+@click.argument("node_id", type=click.UUID)
+@with_appcontext
+def node_untrust(node_id: uuid.UUID) -> None:
+    """Untrust all executors currently registered to one node."""
+
+    _set_node_executor_trust(node_id, trusted=False)
 
 
 @click.command("node-name-set")
@@ -194,6 +289,8 @@ def register_identity_commands(app: Flask) -> None:
         executor_trust,
         executor_untrust,
         node_list,
+        node_trust,
+        node_untrust,
         node_name_set,
         node_name_clear,
         executor_list,

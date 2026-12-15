@@ -30,6 +30,8 @@ def test_administration_command_names_are_stable(app) -> None:
         "node-name-clear",
         "node-name-set",
         "node-revoke",
+        "node-trust",
+        "node-untrust",
         "protocol-retention-prune",
         "validation-event-list",
     }

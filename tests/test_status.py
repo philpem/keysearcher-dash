@@ -19,7 +19,12 @@ from keysearcher_dash.models import (
     WorkUnit,
 )
 from keysearcher_dash.reference import reference_verifier
-from keysearcher_dash.status import _human_rate, _megahash_rate, _redacted_node_id
+from keysearcher_dash.status import (
+    _human_count,
+    _human_rate,
+    _megahash_rate,
+    _redacted_node_id,
+)
 
 NOW = dt.datetime(2026, 12, 14, 12, tzinfo=dt.UTC)
 
@@ -148,7 +153,8 @@ def test_public_node_id_discloses_only_stable_prefix_and_suffix() -> None:
     assert _redacted_node_id(node_id) == "12345678…9abc"
 
 
-def test_rate_formatter_is_compact_but_does_not_own_exact_display() -> None:
+def test_public_number_formatters_are_compact_but_do_not_own_exact_display() -> None:
+    assert _human_count(72_057_594_037_927_936) == "72.1 quadrillion"
     assert _human_rate(875) == "875 candidates/s"
     assert _human_rate(850_000) == "850 thousand candidates/s"
     assert _human_rate(35_730_092) == "35.7 million candidates/s"
@@ -433,6 +439,8 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
             campaign, anonymous_contributor, 1, state="completed"
         )
         _assignment(campaign, hidden, 2)
+        _assignment(campaign, contributor, 4)
+        _assignment(campaign, contributor_gpu, 5)
         database.session.add_all(
             [
                 CompletionResult(
@@ -478,6 +486,9 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
     assert "Project CPU" in withheld.text
     assert "CPU + GPU (CUDA)" in withheld.text
     assert "20.01 MH/s" in withheld.text
+    assert "Current rates include only backends with live work leases" in withheld.text
+    assert "Accepted search coverage" in withheld.text
+    assert "Trusted executors are authoritative" in withheld.text
     assert "Trusted node" not in withheld.text
     assert "executor trusted by an administrator" not in withheld.text
     assert "aaaaaaaa…eeee" in withheld.text
