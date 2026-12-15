@@ -500,7 +500,8 @@ class AdministrativeEvent(Base):
             "'campaign_completed', 'campaign_coverage_reconciled', "
             "'campaign_published', 'campaign_unpublished', "
             "'candidate_disclosed', 'executor_trusted', 'executor_untrusted', "
-            "'node_revoked', 'backend_results_rework_requested')",
+            "'node_revoked', 'node_public_name_changed', "
+            "'backend_results_rework_requested')",
             name="administrative_event_type_valid",
         ),
     )

@@ -315,6 +315,53 @@ def test_node_and_executor_inspection_omits_credentials_and_trust_is_retry_safe(
         assert event_types.count("node_revoked") == 1
 
 
+def test_public_node_names_are_validated_retry_safe_and_audited(postgres_app) -> None:
+    """Contributor names change only through explicit, safe audit events."""
+
+    node_id = uuid.uuid4()
+    with postgres_app.app_context():
+        database.session.add(Node(id=node_id, credential_digest=bytes(32)))
+        database.session.commit()
+
+    runner = postgres_app.test_cli_runner()
+    invalid = runner.invoke(args=["node-name-set", str(node_id), "unsafe\u202ename"])
+    assert invalid.exit_code == 2
+    assert "must not contain Unicode control characters" in invalid.output
+
+    named = runner.invoke(args=["node-name-set", str(node_id), "Project CUDA"])
+    assert named.exit_code == 0, named.output
+    assert f"set public name for {node_id}: Project CUDA" in named.output
+    repeated_name = runner.invoke(args=["node-name-set", str(node_id), "Project CUDA"])
+    assert repeated_name.exit_code == 0, repeated_name.output
+    assert "already set" in repeated_name.output
+
+    cleared = runner.invoke(args=["node-name-clear", str(node_id)])
+    assert cleared.exit_code == 0, cleared.output
+    repeated_clear = runner.invoke(args=["node-name-clear", str(node_id)])
+    assert repeated_clear.exit_code == 0, repeated_clear.output
+    assert "already clear" in repeated_clear.output
+
+    with postgres_app.app_context():
+        node = database.session.get(Node, node_id)
+        assert node is not None
+        assert node.public_name is None
+        events = list(
+            database.session.scalars(
+                select(AdministrativeEvent)
+                .where(AdministrativeEvent.target_id == node_id)
+                .order_by(AdministrativeEvent.created_at, AdministrativeEvent.id)
+            )
+        )
+        assert [event.event_type for event in events] == [
+            "node_public_name_changed",
+            "node_public_name_changed",
+        ]
+        assert [json.loads(event.detail) for event in events] == [
+            {"new_name": "Project CUDA", "previous_name": None},
+            {"new_name": None, "previous_name": "Project CUDA"},
+        ]
+
+
 def test_backend_results_can_be_identified_and_flagged_for_trusted_rework(
     postgres_app,
 ) -> None:

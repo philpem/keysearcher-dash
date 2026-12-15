@@ -171,10 +171,14 @@ def test_no_campaign_and_empty_campaign_are_complete_pages(
     assert b"Bootstrap  v5.3.9" in bootstrap.data
     assert status_client.get("/static/site.css").status_code == 200
 
+    join = status_client.get("/join")
+    assert 'install -d -m 700 "$HOME/.local/state/keysearcher/node"' in join.text
+    assert "mkdir -m 700" not in join.text
+
     no_campaign = status_client.get("/stats")
     assert no_campaign.status_code == 200
     assert "No campaign configured" in no_campaign.text
-    assert status_client.get("/join").status_code == 200
+    assert join.status_code == 200
 
     with status_app.app_context():
         _campaign(state="draft")

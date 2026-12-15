@@ -76,6 +76,15 @@ Publication and withdrawal are audited operations:
 ./deploy/admin.sh administrative-event-list
 ```
 
+Contributor names are optional and appear only after the node submits accepted
+work. Set or clear a name through the audited administration boundary:
+
+```sh
+./deploy/admin.sh node-name-set NODE_UUID "Public contributor name"
+./deploy/admin.sh node-name-clear NODE_UUID
+./deploy/admin.sh administrative-event-list
+```
+
 Test campaigns remain available to authorized reviewers at `/?test=true` even
 while private. If the browser has no valid preview session, the site requests
 the password in a small form. The password is submitted in the request body;

@@ -1,5 +1,6 @@
 """Node and executor inspection, trust and revocation commands."""
 
+import unicodedata
 import uuid
 
 import click
@@ -16,6 +17,20 @@ from keysearcher_dash.models import (
     Executor,
     Node,
 )
+
+
+def _validate_public_name(
+    _context: click.Context, _parameter: click.Parameter, value: str
+) -> str:
+    """Validate a Click public-name argument before it reaches durable state."""
+
+    if not value or value != value.strip():
+        raise click.BadParameter("must be non-empty without surrounding whitespace")
+    if len(value) > 80:
+        raise click.BadParameter("must contain at most 80 characters")
+    if any(unicodedata.category(character).startswith("C") for character in value):
+        raise click.BadParameter("must not contain Unicode control characters")
+    return value
 
 
 @click.command("executor-trust")
@@ -80,6 +95,53 @@ def node_list() -> None:
         )
 
 
+@click.command("node-name-set")
+@click.argument("node_id", type=click.UUID)
+@click.argument("public_name", callback=_validate_public_name)
+@with_appcontext
+def node_name_set(node_id: uuid.UUID, public_name: str) -> None:
+    """Set the contributor name shown for a node with accepted work."""
+
+    node = database.session.get(Node, node_id, with_for_update=True)
+    if node is None:
+        raise click.ClickException(f"node does not exist: {node_id}")
+    if node.public_name == public_name:
+        click.echo(f"node public name is already set: {node_id}")
+        return
+    previous_name = node.public_name
+    node.public_name = public_name
+    record_administrative_event(
+        "node_public_name_changed",
+        node.id,
+        {"previous_name": previous_name, "new_name": public_name},
+    )
+    database.session.commit()
+    click.echo(f"set public name for {node.id}: {public_name}")
+
+
+@click.command("node-name-clear")
+@click.argument("node_id", type=click.UUID)
+@with_appcontext
+def node_name_clear(node_id: uuid.UUID) -> None:
+    """Return a contributor node to its shortened public identifier."""
+
+    node = database.session.get(Node, node_id, with_for_update=True)
+    if node is None:
+        raise click.ClickException(f"node does not exist: {node_id}")
+    if node.public_name is None:
+        click.echo(f"node public name is already clear: {node_id}")
+        return
+    previous_name = node.public_name
+    node.public_name = None
+    record_administrative_event(
+        "node_public_name_changed",
+        node.id,
+        {"previous_name": previous_name, "new_name": None},
+    )
+    database.session.commit()
+    click.echo(f"cleared public name for {node.id}")
+
+
 @click.command("executor-list")
 @click.option("--node", "node_id", type=click.UUID)
 @with_appcontext
@@ -132,6 +194,8 @@ def register_identity_commands(app: Flask) -> None:
         executor_trust,
         executor_untrust,
         node_list,
+        node_name_set,
+        node_name_clear,
         executor_list,
         node_revoke,
     )
