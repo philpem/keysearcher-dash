@@ -1,11 +1,12 @@
 """Disclosure-safe public campaign and authenticated test-preview status.
 
 Only aggregate campaign state and nodes with accepted work are shown. Candidate
-bytes, credentials, executor identifiers, trust decisions and nodes that merely
-registered remain private. Contributing nodes disclose owner-provided profile
-text plus worker-reported processor models and rates. Current activity is
-derived from live leases; the scheduler-owned campaign aggregate supplies
-historical peak concurrency.
+bytes, credentials, executor identifiers and nodes that merely registered remain
+private. Contributing nodes disclose owner-provided profile text plus
+worker-reported processor models and rates. A node is marked trusted only when
+all of its active processors are trusted. Current activity is derived from live
+leases; the scheduler-owned campaign aggregate supplies historical peak
+concurrency.
 """
 
 import datetime as dt
@@ -54,6 +55,7 @@ _TEST_PREVIEW_ENDPOINTS = {
     "status.home",
     "status.join_project",
     "status.campaign_stats",
+    "status.campaign_stats_live",
 }
 _TEST_PREVIEW_SESSION_KEY = "test_preview_authorization"
 
@@ -73,6 +75,7 @@ class ContributorStatus:
 
     display_name: str
     public_description: str | None
+    all_active_processors_trusted: bool
     backend_labels: tuple[str, ...]
     processors: tuple[ProcessorStatus, ...]
     combined_current_rate: int | None
@@ -89,7 +92,7 @@ class _ContributorAggregate:
     public_name: str | None
     public_description: str | None
     backend_kinds: set[str] = field(default_factory=set)
-    processors: list[tuple[str, uuid.UUID, ProcessorStatus]] = field(
+    processors: list[tuple[str, uuid.UUID, ProcessorStatus, bool]] = field(
         default_factory=list
     )
     effective_rate: int = 0
@@ -97,6 +100,14 @@ class _ContributorAggregate:
     accepted_assignments: int = 0
     accepted_candidates: int = 0
     last_result_at: dt.datetime | None = None
+
+    @property
+    def all_active_processors_trusted(self) -> bool:
+        """Return true only when this node has no untrusted active processor."""
+
+        return bool(self.processors) and all(
+            trusted for _kind, _executor_id, _processor, trusted in self.processors
+        )
 
     def add_contribution(
         self,
@@ -119,6 +130,7 @@ class _ContributorAggregate:
         backend_kind: str,
         hardware_model: str | None,
         current_rate: int | None,
+        trusted: bool,
         maximum_effective_rate: int,
     ) -> None:
         """Add one campaign-participating processor and its current rate."""
@@ -138,6 +150,7 @@ class _ContributorAggregate:
                     hardware_model=hardware_model,
                     current_rate=effective_rate,
                 ),
+                trusted,
             )
         )
         if effective_rate is not None:
@@ -235,8 +248,12 @@ def _contributors(
 ) -> list[ContributorStatus]:
     """Return accepted contributors with their currently active processors."""
 
+    active_by_executor_id = {
+        executor.executor_id: executor for executor in active_executors
+    }
     current_rates = {
-        executor.executor_id: executor.measured_rate for executor in active_executors
+        executor_id: executor.measured_rate
+        for executor_id, executor in active_by_executor_id.items()
     }
 
     rows = database.session.execute(
@@ -317,6 +334,7 @@ def _contributors(
                 backend_kind=backend_kind,
                 hardware_model=hardware_model,
                 current_rate=current_rates.get(executor_id),
+                trusted=active_by_executor_id[executor_id].trusted,
                 maximum_effective_rate=maximum_effective_rate,
             )
 
@@ -328,11 +346,16 @@ def _contributors(
             raise RuntimeError(
                 f"accepted contributor {aggregate.node_id} has no completion time"
             )
+        sorted_processors = sorted(
+            aggregate.processors,
+            key=lambda item: (BACKEND_KINDS.index(item[0]), item[1]),
+        )
         contributors.append(
             ContributorStatus(
                 display_name=aggregate.public_name
                 or _redacted_node_id(aggregate.node_id),
                 public_description=aggregate.public_description,
+                all_active_processors_trusted=(aggregate.all_active_processors_trusted),
                 backend_labels=tuple(
                     BACKEND_KIND_PUBLIC_LABELS[kind]
                     for kind in BACKEND_KINDS
@@ -340,10 +363,7 @@ def _contributors(
                 ),
                 processors=tuple(
                     processor
-                    for _kind, _executor_id, processor in sorted(
-                        aggregate.processors,
-                        key=lambda item: (BACKEND_KINDS.index(item[0]), item[1]),
-                    )
+                    for _kind, _executor_id, processor, _trusted in sorted_processors
                 ),
                 combined_current_rate=(
                     aggregate.effective_rate if aggregate.has_effective_rate else None
@@ -445,6 +465,43 @@ def _page_campaign() -> tuple[Campaign | None, bool]:
     return campaign, preview
 
 
+def _stats_context(
+    campaign: Campaign | None, *, test_preview: bool
+) -> dict[str, object]:
+    """Build the disclosure-safe data shared by the page and live fragment."""
+
+    if campaign is None:
+        return _page_context(None, test_preview=test_preview)
+
+    overview = _campaign_overview(campaign)
+    verified_candidates = database.session.execute(
+        select(CandidateReport.candidate_key, CandidateReport.disclosed_at)
+        .join(Assignment, CandidateReport.assignment_id == Assignment.id)
+        .join(WorkUnit, Assignment.work_unit_id == WorkUnit.id)
+        .where(
+            CandidateReport.verification_state == "verified",
+            WorkUnit.campaign_id == campaign.id,
+        )
+        .order_by(CandidateReport.received_at, CandidateReport.id)
+    ).all()
+    disclosed_candidates = [
+        candidate_key.hex()
+        for candidate_key, disclosed_at in verified_candidates
+        if disclosed_at is not None
+    ]
+    contributors = _contributors(
+        campaign.id,
+        overview.active_executors,
+        current_app.config["MAX_EFFECTIVE_EXECUTOR_RATE"],
+    )
+    return {
+        **_page_context(overview, test_preview=test_preview),
+        "verified_candidate_count": len(verified_candidates),
+        "disclosed_candidates": disclosed_candidates,
+        "contributors": contributors,
+    }
+
+
 @status_blueprint.get("/")
 def home() -> ResponseReturnValue:
     """Render project context with the current campaign headline figures."""
@@ -468,36 +525,19 @@ def campaign_stats() -> ResponseReturnValue:
     """Render detailed disclosure-safe campaign and contributor statistics."""
 
     campaign, preview = _page_campaign()
-    if campaign is None:
-        return render_template(
-            "stats.html", **_page_context(None, test_preview=preview)
-        )
-
-    overview = _campaign_overview(campaign)
-    verified_candidates = database.session.execute(
-        select(CandidateReport.candidate_key, CandidateReport.disclosed_at)
-        .join(Assignment, CandidateReport.assignment_id == Assignment.id)
-        .join(WorkUnit, Assignment.work_unit_id == WorkUnit.id)
-        .where(
-            CandidateReport.verification_state == "verified",
-            WorkUnit.campaign_id == campaign.id,
-        )
-        .order_by(CandidateReport.received_at, CandidateReport.id)
-    ).all()
-    disclosed_candidates = [
-        candidate_key.hex()
-        for candidate_key, disclosed_at in verified_candidates
-        if disclosed_at is not None
-    ]
-    contributors = _contributors(
-        campaign.id,
-        overview.active_executors,
-        current_app.config["MAX_EFFECTIVE_EXECUTOR_RATE"],
-    )
     return render_template(
         "stats.html",
-        **_page_context(overview, test_preview=preview),
-        verified_candidate_count=len(verified_candidates),
-        disclosed_candidates=disclosed_candidates,
-        contributors=contributors,
+        **_stats_context(campaign, test_preview=preview),
+    )
+
+
+@status_blueprint.get("/api/stats")
+def campaign_stats_live() -> ResponseReturnValue:
+    """Return a lightweight HTML stats fragment for same-origin refreshes."""
+
+    campaign, preview = _page_campaign()
+    return render_template(
+        "stats.html",
+        **_stats_context(campaign, test_preview=preview),
+        base_template="_fragment_base.html",
     )

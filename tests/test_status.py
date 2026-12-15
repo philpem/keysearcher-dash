@@ -174,6 +174,8 @@ def test_no_campaign_and_empty_campaign_are_complete_pages(
     assert "Searching a recovered cryptographic keyspace" in home.text
     assert "A public, privacy-conscious view" not in home.text
     assert "style-src 'self'" in home.headers["Content-Security-Policy"]
+    assert "script-src 'self'" in home.headers["Content-Security-Policy"]
+    assert "connect-src 'self'" in home.headers["Content-Security-Policy"]
     assert "form-action 'self'" in home.headers["Content-Security-Policy"]
     bootstrap = status_client.get("/static/vendor/bootstrap/bootstrap.min.css")
     assert bootstrap.status_code == 200
@@ -207,6 +209,15 @@ def test_no_campaign_and_empty_campaign_are_complete_pages(
     no_campaign = status_client.get("/stats")
     assert no_campaign.status_code == 200
     assert "No campaign configured" in no_campaign.text
+    stats_script = status_client.get("/static/stats.js")
+    assert stats_script.status_code == 200
+    stats_script_version = hashlib.sha256(stats_script.data).hexdigest()[:16]
+    assert f'src="/static/stats.js?v={stats_script_version}"' in no_campaign.text
+    live_stats = status_client.get("/api/stats")
+    assert live_stats.status_code == 200
+    assert 'id="live-stats"' in live_stats.text
+    assert "<!doctype html>" not in live_stats.text
+    assert live_stats.headers["Cache-Control"] == "no-store"
     assert join.status_code == 200
 
     with status_app.app_context():
@@ -232,6 +243,11 @@ def test_public_pages_exclude_private_campaigns(status_app, status_client) -> No
     assert "No campaign configured" in response.text
     assert "CMD05 recovery" not in response.text
 
+    live_response = status_client.get("/api/stats")
+    assert live_response.status_code == 200
+    assert "No campaign configured" in live_response.text
+    assert "CMD05 recovery" not in live_response.text
+
 
 def test_test_preview_requires_body_password_then_uses_revocable_session(
     status_app, status_client
@@ -246,6 +262,9 @@ def test_test_preview_requires_body_password_then_uses_revocable_session(
     assert login.status_code == 200
     assert "View the test campaign" in login.text
     assert "CMD05 recovery" not in login.text
+    live_login = status_client.get("/api/stats?test=true")
+    assert "View the test campaign" in live_login.text
+    assert 'id="live-stats"' not in live_login.text
 
     rejected = status_client.post(
         "/test-access",
@@ -273,6 +292,10 @@ def test_test_preview_requires_body_password_then_uses_revocable_session(
     assert "0 of" in preview.text
     assert "No campaign configured" not in preview.text
     assert 'href="/?test=true"' in preview.text
+    live_preview = status_client.get("/api/stats?test=true")
+    assert live_preview.status_code == 200
+    assert 'id="live-stats"' in live_preview.text
+    assert "Private test campaign preview" not in live_preview.text
 
     status_app.config["TEST_PASSWORD"] = "replacement password"  # noqa: S105
     rotated = status_client.get("/stats?test=true")
@@ -447,12 +470,14 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
             backend_kind="cuda",
             measured_rate=20_000_000,
             node=contributor.node,
+            trusted=True,
             hardware_model="NVIDIA GeForce RTX 3060",
         )
         new_active_gpu = _executor(
             backend_kind="sycl",
             measured_rate=30_000,
             node=contributor.node,
+            trusted=True,
             hardware_model="Intel Arc Pro A40",
         )
         retired_gpu = _executor(
@@ -465,6 +490,7 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
             backend_kind="fpga",
             measured_rate=None,
             node=contributor.node,
+            trusted=True,
             hardware_model="Test FPGA",
         )
         anonymous_contributor = _executor(
@@ -478,8 +504,9 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
             measured_rate=30_000,
             public_name="Registered but hidden",
         )
-        # The processor list is a current-state view: the retired GPU has only
-        # completed work, while the unbenchmarked FPGA has a live lease.
+        # The processor list and trust marker are current-state views: the
+        # untrusted retired GPU has only completed work, while every executor
+        # with a live lease is trusted (including the unbenchmarked FPGA).
         first_assignment = _assignment(campaign, contributor, 0, state="completed")
         gpu_assignment = _assignment(campaign, contributor_gpu, 3, state="completed")
         retired_gpu_assignment = _assignment(
@@ -555,6 +582,12 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
     assert "NVIDIA GeForce RTX 4060" not in withheld.text
     assert "Test FPGA" in withheld.text
     assert "Rate unavailable" in withheld.text
+    assert 'data-sort-key="node"' in withheld.text
+    assert 'data-sort-key="candidates"' in withheld.text
+    assert 'aria-sort="descending"' in withheld.text
+    assert 'title="All active processors are trusted by an administrator"' in (
+        withheld.text
+    )
     assert "AMD Radeon RX 7800 XT" not in withheld.text
     assert "0.01 MH/s" in withheld.text
     assert "20.00 MH/s" in withheld.text
