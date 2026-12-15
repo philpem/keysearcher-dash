@@ -109,6 +109,8 @@ until [ "$attempt" -ge 24 ]; do
             printf '%s\n' "$previous_image" >"$deployment_dir/previous-image"
         fi
         printf '%s\n' "$image" >"$deployment_dir/current-image"
+        "$deployment_dir/deploy/prune-application-images.sh" \
+            "$image" "$previous_image"
         echo "deploy: application is ready at $image"
         exit 0
     fi

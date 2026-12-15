@@ -10,8 +10,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
     <title>{% block title %}CMD05 key search{% endblock %}</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap/bootstrap.min.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
+    <link rel="stylesheet" href="{{ static_asset_url('vendor/bootstrap/bootstrap.min.css') }}">
+    <link rel="stylesheet" href="{{ static_asset_url('site.css') }}">
   </head>
   <body>
     <nav class="site-nav border-bottom" aria-label="Primary navigation">

@@ -5,6 +5,7 @@ set -eu
 
 deploy_user=keysearcher-deploy
 deployment_dir=/srv/keysearcher
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
 if [ "$(id -u)" -ne 0 ]; then
     echo "bootstrap: run this script as root" >&2
@@ -77,4 +78,5 @@ EOF
 sshd -t
 systemctl reload ssh
 systemctl enable --now docker
+"$script_dir/configure-swap.sh"
 echo "bootstrap: host is ready; reconnect as $deploy_user"

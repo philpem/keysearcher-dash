@@ -55,8 +55,9 @@ backups, a non-root account and a tag-applied Cloud Firewall. See its
 
 ## 2. Bootstrap the host
 
-Copy `deploy/bootstrap-ubuntu.sh` to the Droplet while root login is still
-available, inspect it, then run:
+Copy `deploy/bootstrap-ubuntu.sh` and `deploy/configure-swap.sh` to the same
+directory on the Droplet while root login is still available, inspect them,
+then run:
 
 ```sh
 sudo env DEPLOY_PUBLIC_KEY='ssh-ed25519 AAAA... keysearcher-deploy' \
@@ -65,9 +66,11 @@ sudo env DEPLOY_PUBLIC_KEY='ssh-ed25519 AAAA... keysearcher-deploy' \
 
 The script installs Docker Engine and the Compose plugin from Docker's signed Apt
 repository, creates `keysearcher-deploy`, disables password and root SSH login,
-and prepares `/srv/keysearcher`. The account has Docker and passwordless sudo
-access and is therefore a host-administrator identity; protect its key
-accordingly. This follows Docker's supported
+prepares `/srv/keysearcher`, and configures a persistent 1 GiB swap file with
+`vm.swappiness=10`. Swap is an emergency buffer against an abrupt out-of-memory
+kill, not additional capacity for sustained application load. The account has
+Docker and passwordless sudo access and is therefore a host-administrator
+identity; protect its key accordingly. This follows Docker's supported
 [Ubuntu repository installation](https://docs.docker.com/engine/install/ubuntu/),
 not the convenience installation script.
 
@@ -78,6 +81,8 @@ ssh keysearcher-deploy@DROPLET_IPV4
 docker version
 docker compose version
 test -w /srv/keysearcher
+swapon --show
+sysctl vm.swappiness
 ```
 
 If the new login fails, retain the existing root session and inspect
@@ -401,6 +406,24 @@ work.
 The normal release is: review and merge to `master`, confirm CI and deployment
 success, check `/health/ready`, then record the image digest shown in
 `/srv/keysearcher/current-image`. Deployment is serialized with a host lock.
+After readiness succeeds, the deployment removes superseded images from the
+application repository while preserving the current image and the one recorded
+for rollback. Images belonging to PostgreSQL, Caddy and maintenance services
+are outside this cleanup scope.
+
+For a host created before swap setup was added, apply the checked-in operation
+once after the deployment bundle has been uploaded:
+
+```sh
+sudo /srv/keysearcher/deploy/configure-swap.sh
+swapon --show
+free -h
+```
+
+The script is idempotent. Its default 1 GiB size can be changed only when first
+creating the file by setting `KEYSEARCHER_SWAP_SIZE_MIB`; resizing an existing
+swap file is a separate maintenance operation and must not be attempted while
+the file is active.
 
 To roll back application code to the previously healthy image:
 

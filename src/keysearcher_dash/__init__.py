@@ -20,6 +20,7 @@ from keysearcher_dash.node_profiles import node_profiles_blueprint
 from keysearcher_dash.rate_limits import init_rate_limits
 from keysearcher_dash.reference import reference_verifier
 from keysearcher_dash.security import apply_response_security
+from keysearcher_dash.static_assets import init_static_asset_urls
 from keysearcher_dash.status import status_blueprint
 from keysearcher_dash.worker_api import worker_api
 
@@ -45,6 +46,7 @@ def create_app(config_overrides: Mapping[str, Any] | None = None) -> Flask:
 
     database.init_app(app)
     reference_verifier.init_app(app)
+    init_static_asset_urls(app)
     init_rate_limits(app)
     init_commands(app)
     app.register_blueprint(health_blueprint)
