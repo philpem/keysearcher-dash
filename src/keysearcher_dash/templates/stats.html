@@ -169,7 +169,7 @@
         {% for processor in contributor.processors %}
         <tr class="processor-row">
           <td colspan="2" class="processor-detail"><em>↳ {{ processor.backend_label }} — {{ processor.hardware_model or "Model not reported" }}</em></td>
-          <td class="text-nowrap"><em>{% if processor.current_rate is not none %}{{ megahash_rate(processor.current_rate) }}{% else %}<span class="text-secondary">Inactive</span>{% endif %}</em></td>
+          <td class="text-nowrap"><em>{% if processor.current_rate is not none %}{{ megahash_rate(processor.current_rate) }}{% else %}<span class="text-secondary">Rate unavailable</span>{% endif %}</em></td>
           <td colspan="3" class="text-secondary"><em>Per-processor rate</em></td>
         </tr>
         {% endfor %}
