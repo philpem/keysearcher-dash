@@ -1,11 +1,10 @@
 """Disclosure-safe public campaign and authenticated test-preview status.
 
 Only aggregate campaign state and nodes with accepted work are shown. Candidate
-bytes, credentials, executor identifiers and nodes that merely registered remain
-private. Contributing nodes disclose backend categories, combined measured rate
-and whether an administrator trusts at least one executor. Current activity is
-derived from live leases; the scheduler-owned campaign aggregate supplies
-historical peak concurrency.
+bytes, credentials, executor identifiers, trust decisions and nodes that merely
+registered remain private. Contributing nodes disclose backend categories and
+combined effective rate. Current activity is derived from live leases; the
+scheduler-owned campaign aggregate supplies historical peak concurrency.
 """
 
 import datetime as dt
@@ -45,6 +44,7 @@ from keysearcher_dash.telemetry import (
     public_campaign,
     test_campaign,
 )
+from keysearcher_dash.work_sizing import effective_executor_rate
 
 status_blueprint = Blueprint("status", __name__)
 
@@ -62,8 +62,7 @@ class ContributorStatus:
 
     display_name: str
     backend_labels: tuple[str, ...]
-    combined_measured_rate: int | None
-    has_trusted_executor: bool
+    combined_effective_rate: int | None
     accepted_assignments: int
     accepted_candidates: int
     last_result_at: dt.datetime
@@ -76,9 +75,8 @@ class _ContributorAggregate:
     node_id: uuid.UUID
     public_name: str | None
     backend_kinds: set[str] = field(default_factory=set)
-    measured_rate: int = 0
-    has_measured_rate: bool = False
-    has_trusted_executor: bool = False
+    effective_rate: int = 0
+    has_effective_rate: bool = False
     accepted_assignments: int = 0
     accepted_candidates: int = 0
     last_result_at: dt.datetime | None = None
@@ -88,7 +86,7 @@ class _ContributorAggregate:
         *,
         backend_kind: str,
         measured_rate: int | None,
-        trusted: bool,
+        maximum_effective_rate: int,
         assignment_count: int,
         candidate_count: int,
         completed_at: dt.datetime,
@@ -97,9 +95,10 @@ class _ContributorAggregate:
 
         self.backend_kinds.add(backend_kind)
         if measured_rate is not None:
-            self.measured_rate += measured_rate
-            self.has_measured_rate = True
-        self.has_trusted_executor = self.has_trusted_executor or trusted
+            self.effective_rate += effective_executor_rate(
+                measured_rate, maximum_effective_rate
+            )
+            self.has_effective_rate = True
         self.accepted_assignments += assignment_count
         self.accepted_candidates += candidate_count
         if self.last_result_at is None or completed_at > self.last_result_at:
@@ -189,7 +188,9 @@ def _redacted_node_id(node_id: uuid.UUID) -> str:
     return f"{text[:8]}…{text[-4:]}"
 
 
-def _contributors(campaign_id: uuid.UUID) -> list[ContributorStatus]:
+def _contributors(
+    campaign_id: uuid.UUID, maximum_effective_rate: int
+) -> list[ContributorStatus]:
     """Return one public row per node, aggregating its contributing executors."""
 
     rows = database.session.execute(
@@ -198,7 +199,6 @@ def _contributors(campaign_id: uuid.UUID) -> list[ContributorStatus]:
             Node.public_name,
             Executor.backend_kind,
             Executor.measured_rate,
-            Executor.trusted,
             func.count(CompletionResult.id),
             func.sum(CompletionResult.candidates_tested),
             func.max(Assignment.completed_at),
@@ -217,7 +217,6 @@ def _contributors(campaign_id: uuid.UUID) -> list[ContributorStatus]:
             Executor.id,
             Executor.backend_kind,
             Executor.measured_rate,
-            Executor.trusted,
         )
     ).all()
 
@@ -228,7 +227,6 @@ def _contributors(campaign_id: uuid.UUID) -> list[ContributorStatus]:
             public_name,
             backend_kind,
             measured_rate,
-            trusted,
             assignment_count,
             candidate_count,
             completed_at,
@@ -240,7 +238,7 @@ def _contributors(campaign_id: uuid.UUID) -> list[ContributorStatus]:
         aggregate.add_executor(
             backend_kind=backend_kind,
             measured_rate=measured_rate,
-            trusted=trusted,
+            maximum_effective_rate=maximum_effective_rate,
             assignment_count=assignment_count,
             candidate_count=candidate_count,
             completed_at=completed_at,
@@ -263,10 +261,9 @@ def _contributors(campaign_id: uuid.UUID) -> list[ContributorStatus]:
                     for kind in BACKEND_KINDS
                     if kind in aggregate.backend_kinds
                 ),
-                combined_measured_rate=(
-                    aggregate.measured_rate if aggregate.has_measured_rate else None
+                combined_effective_rate=(
+                    aggregate.effective_rate if aggregate.has_effective_rate else None
                 ),
-                has_trusted_executor=aggregate.has_trusted_executor,
                 accepted_assignments=aggregate.accepted_assignments,
                 accepted_candidates=aggregate.accepted_candidates,
                 last_result_at=aggregate.last_result_at,
@@ -390,7 +387,9 @@ def campaign_stats() -> ResponseReturnValue:
         for candidate_key, disclosed_at in verified_candidates
         if disclosed_at is not None
     ]
-    contributors = _contributors(campaign.id)
+    contributors = _contributors(
+        campaign.id, current_app.config["MAX_EFFECTIVE_EXECUTOR_RATE"]
+    )
     return render_template(
         "stats.html",
         **_page_context(overview, test_preview=preview),

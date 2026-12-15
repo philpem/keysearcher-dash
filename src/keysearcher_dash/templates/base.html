@@ -25,6 +25,15 @@
       </div>
     </nav>
 
+    {% if test_preview %}
+    <aside class="alert alert-warning rounded-0 border-0 border-bottom mb-0" aria-label="Private test campaign preview">
+      <div class="container py-1">
+        <strong>Private test campaign preview</strong>
+        {% if overview %}<span class="ms-2">Campaign: <code>{{ overview.campaign.slug }}</code></span>{% endif %}
+      </div>
+    </aside>
+    {% endif %}
+
     {% block header %}{% endblock %}
     <main class="container py-4 py-lg-5">
       {% block content %}{% endblock %}

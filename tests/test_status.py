@@ -234,6 +234,8 @@ def test_test_preview_requires_body_password_then_uses_revocable_session(
 
     preview = status_client.get("/stats?test=true")
     assert preview.status_code == 200
+    assert "Private test campaign preview" in preview.text
+    assert "Campaign: <code>dashboard-test</code>" in preview.text
     assert "0 of" in preview.text
     assert "No campaign configured" not in preview.text
     assert 'href="/?test=true"' in preview.text
@@ -362,17 +364,29 @@ def test_active_unbenchmarked_executor_reports_rate_as_unavailable(
 def test_current_rate_caps_each_executor_at_effective_policy(
     status_app, status_client
 ) -> None:
-    status_app.config["MAX_EFFECTIVE_EXECUTOR_RATE"] = 1_000
+    status_app.config["MAX_EFFECTIVE_EXECUTOR_RATE"] = 1_000_000
     with status_app.app_context():
         campaign = _campaign()
-        executor = _executor(backend_kind="cuda", measured_rate=50_000)
+        executor = _executor(backend_kind="cuda", measured_rate=50_000_000)
         _assignment(campaign, executor, 0)
+        completed_assignment = _assignment(campaign, executor, 1, state="completed")
+        database.session.add(
+            CompletionResult(
+                assignment=completed_assignment,
+                outcome="not_found",
+                candidates_tested=completed_assignment.work_unit.candidate_count,
+                elapsed_ms=10_000,
+                accepted=True,
+                validated_at=NOW,
+            )
+        )
         database.session.commit()
 
     response = status_client.get("/stats")
     assert response.status_code == 200
-    assert "1.00 thousand candidates/s" in response.text
-    assert "50,000 candidates/s exact" not in response.text
+    assert "1.00 million candidates/s" in response.text
+    assert "50,000,000 candidates/s exact" not in response.text
+    assert "1.00 MH/s" in response.text
 
 
 def test_candidate_and_contributor_rendering_preserves_public_privacy(
@@ -459,9 +473,8 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
     assert "Project CPU" in withheld.text
     assert "CPU + GPU (CUDA)" in withheld.text
     assert "20.01 MH/s" in withheld.text
-    assert "Trusted node" in withheld.text
-    assert "executor trusted by an administrator" in withheld.text
-    assert withheld.text.count('class="trusted-node-marker"') == 1
+    assert "Trusted node" not in withheld.text
+    assert "executor trusted by an administrator" not in withheld.text
     assert "aaaaaaaa…eeee" in withheld.text
     assert "Registered but hidden" not in withheld.text
     assert str(named_node_id) not in withheld.text
