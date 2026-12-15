@@ -21,14 +21,16 @@
 {% set campaign = overview.campaign %}
 {% set active_search = overview.active_search %}
 <section class="mb-5" aria-labelledby="progress-heading">
-  <h2 id="progress-heading" class="h3 mb-3">Validated progress</h2>
+  <h2 id="progress-heading" class="h3 mb-3">Accepted search coverage</h2>
   <div class="card">
     <div class="card-body p-4">
       <div class="d-flex flex-wrap align-items-baseline justify-content-between gap-2 mb-2">
         <strong class="fs-4 text-accent">{{ "%.2f"|format(overview.progress_percent) }}%</strong>
-        <span class="text-secondary">{{ format_count(campaign.validated_candidates) }} of {{ format_count(overview.total_candidates) }} candidates validated</span>
+        <span class="text-secondary">{{ human_count(campaign.validated_candidates) }} of {{ human_count(overview.total_candidates) }} candidates covered</span>
       </div>
-      <progress class="campaign-progress" value="{{ campaign.validated_candidates }}" max="{{ overview.total_candidates }}" aria-label="Validated campaign progress">{{ "%.2f"|format(overview.progress_percent) }}%</progress>
+      <progress class="campaign-progress" value="{{ campaign.validated_candidates }}" max="{{ overview.total_candidates }}" aria-label="Accepted campaign coverage">{{ "%.2f"|format(overview.progress_percent) }}%</progress>
+      <p class="text-secondary mt-3 mb-1">Coverage is counted after the server accepts a completed work unit under its integrity checks. Trusted executors are authoritative; contributor results are qualified and sampled for independent audit.</p>
+      <small class="text-secondary">Exact coverage: {{ format_count(campaign.validated_candidates) }} of {{ format_count(overview.total_candidates) }} candidates.</small>
     </div>
   </div>
 </section>
@@ -131,7 +133,7 @@
 
 <section aria-labelledby="contributors-heading">
   <h2 id="contributors-heading" class="h3 mb-2">Contributors</h2>
-  <p class="text-secondary">Nodes appear after their work has been accepted. Names are optional; otherwise a shortened identifier is shown. Rates combine the latest measurements reported by the node's contributing backends; MH/s means millions of candidate keys tested per second.</p>
+  <p class="text-secondary">Nodes appear after their work has been accepted. Names are optional; otherwise a shortened identifier is shown. Current rates include only backends with live work leases and use the same policy cap as the campaign estimate; MH/s means millions of candidate keys tested per second.</p>
   {% if contributors %}
   <div class="table-responsive rounded-3 border" tabindex="0" role="region" aria-label="Contributor statistics">
     <table class="table table-dark table-hover align-middle mb-0">
@@ -139,7 +141,7 @@
         <tr>
           <th scope="col">Node</th>
           <th scope="col">Backends</th>
-          <th scope="col">Effective rate</th>
+          <th scope="col">Current rate</th>
           <th scope="col">Accepted assignments</th>
           <th scope="col">Candidates tested</th>
           <th scope="col">Last accepted result</th>
@@ -151,10 +153,10 @@
           <th scope="row">{{ contributor.display_name }}</th>
           <td>{{ contributor.backend_labels|join(" + ") }}</td>
           <td class="text-nowrap">
-            {% if contributor.combined_effective_rate is not none %}
-            {{ megahash_rate(contributor.combined_effective_rate) }}
+            {% if contributor.combined_current_rate is not none %}
+            {{ megahash_rate(contributor.combined_current_rate) }}
             {% else %}
-            <span class="text-secondary">Unavailable</span>
+            <span class="text-secondary">Inactive</span>
             {% endif %}
           </td>
           <td>{{ format_count(contributor.accepted_assignments) }}</td>

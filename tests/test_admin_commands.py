@@ -315,6 +315,117 @@ def test_node_and_executor_inspection_omits_credentials_and_trust_is_retry_safe(
         assert event_types.count("node_revoked") == 1
 
 
+def test_active_campaign_node_listing_and_batch_trust_are_operational(
+    postgres_app,
+) -> None:
+    """Operators can isolate campaign nodes and review their executor trust."""
+
+    runner = postgres_app.test_cli_runner()
+    _create_campaign(runner, "active-node-list")
+    activated = runner.invoke(args=["campaign-activate", "active-node-list"])
+    assert activated.exit_code == 0, activated.output
+
+    active_node_id = uuid.uuid4()
+    inactive_node_id = uuid.uuid4()
+    active_executor_ids = [uuid.uuid4(), uuid.uuid4()]
+    now = postgres_app.config["TIME_PROVIDER"]()
+    with postgres_app.app_context():
+        campaign = database.session.scalar(
+            select(Campaign).where(Campaign.slug == "active-node-list")
+        )
+        assert campaign is not None
+        active_node = Node(id=active_node_id, credential_digest=bytes(32))
+        inactive_node = Node(id=inactive_node_id, credential_digest=bytes(32))
+        executors = [
+            Executor(
+                id=executor_id,
+                node=active_node,
+                backend_kind=backend_kind,
+                worker_version="admin-test/1",
+                backend_version=f"{backend_kind}-test-v1",
+                configuration_fingerprint=f"{backend_kind}-test-v1",
+                measured_rate=1_000,
+                registered_at=now,
+                last_seen_at=now,
+            )
+            for executor_id, backend_kind in zip(
+                active_executor_ids, ("cpu", "cuda"), strict=True
+            )
+        ]
+        database.session.add(
+            Executor(
+                id=uuid.uuid4(),
+                node=inactive_node,
+                backend_kind="cpu",
+                worker_version="admin-test/1",
+                backend_version="cpu-test-v1",
+                configuration_fingerprint="cpu-test-v1",
+                measured_rate=1_000,
+                registered_at=now,
+                last_seen_at=now,
+            )
+        )
+        work_unit = WorkUnit(
+            campaign=campaign,
+            first_group=campaign.first_group,
+            end_group=campaign.first_group + 1,
+            candidate_count=1,
+            generator_version=1,
+        )
+        database.session.add(
+            Assignment(
+                work_unit=work_unit,
+                executor=executors[0],
+                state="leased",
+                purpose="primary",
+                backend_kind="cpu",
+                worker_version="admin-test/1",
+                backend_version="cpu-test-v1",
+                configuration_fingerprint="cpu-test-v1",
+                configuration_generation=0,
+                leased_at=now,
+                lease_expires_at=now + dt.timedelta(minutes=10),
+                last_heartbeat_at=now,
+            )
+        )
+        database.session.commit()
+
+    listing = runner.invoke(args=["node-list", "--active-campaign"])
+    assert listing.exit_code == 0, listing.output
+    assert str(active_node_id) in listing.output
+    assert str(inactive_node_id) not in listing.output
+    assert (
+        "executors\ttrusted_executors\tactive_executors\t"
+        "active_trusted_executors" in listing.output
+    )
+    assert "\t2\t0\t1\t0\t" in listing.output
+
+    trusted = runner.invoke(args=["node-trust", str(active_node_id)])
+    assert trusted.exit_code == 0, trusted.output
+    assert "trusted 2 executor(s)" in trusted.output
+    repeated = runner.invoke(args=["node-trust", str(active_node_id)])
+    assert repeated.exit_code == 0, repeated.output
+    assert "2 already trusted" in repeated.output
+
+    listing = runner.invoke(args=["node-list", "--active-campaign"])
+    assert "\t2\t2\t1\t1\t" in listing.output
+
+    untrusted = runner.invoke(args=["node-untrust", str(active_node_id)])
+    assert untrusted.exit_code == 0, untrusted.output
+    assert "untrusted 2 executor(s)" in untrusted.output
+
+    with postgres_app.app_context():
+        event_types = list(
+            database.session.scalars(
+                select(AdministrativeEvent.event_type).where(
+                    AdministrativeEvent.target_id.in_(active_executor_ids)
+                )
+            )
+        )
+        assert event_types.count("executor_trusted") == 2
+        assert event_types.count("executor_untrusted") == 2
+
+
 def test_public_node_names_are_validated_retry_safe_and_audited(postgres_app) -> None:
     """Contributor names change only through explicit, safe audit events."""
 

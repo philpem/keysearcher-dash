@@ -39,6 +39,7 @@ from keysearcher_dash.models import (
     WorkUnit,
 )
 from keysearcher_dash.telemetry import (
+    ActiveExecutor,
     CampaignOverview,
     campaign_overview,
     public_campaign,
@@ -62,7 +63,7 @@ class ContributorStatus:
 
     display_name: str
     backend_labels: tuple[str, ...]
-    combined_effective_rate: int | None
+    combined_current_rate: int | None
     accepted_assignments: int
     accepted_candidates: int
     last_result_at: dt.datetime
@@ -85,7 +86,7 @@ class _ContributorAggregate:
         self,
         *,
         backend_kind: str,
-        measured_rate: int | None,
+        current_rate: int | None,
         maximum_effective_rate: int,
         assignment_count: int,
         candidate_count: int,
@@ -94,9 +95,9 @@ class _ContributorAggregate:
         """Add one contributing executor and its accepted campaign totals."""
 
         self.backend_kinds.add(backend_kind)
-        if measured_rate is not None:
+        if current_rate is not None:
             self.effective_rate += effective_executor_rate(
-                measured_rate, maximum_effective_rate
+                current_rate, maximum_effective_rate
             )
             self.has_effective_rate = True
         self.accepted_assignments += assignment_count
@@ -189,16 +190,22 @@ def _redacted_node_id(node_id: uuid.UUID) -> str:
 
 
 def _contributors(
-    campaign_id: uuid.UUID, maximum_effective_rate: int
+    campaign_id: uuid.UUID,
+    active_executors: tuple[ActiveExecutor, ...],
+    maximum_effective_rate: int,
 ) -> list[ContributorStatus]:
-    """Return one public row per node, aggregating its contributing executors."""
+    """Return contributors with rates limited to their currently active backends."""
+
+    current_rates = {
+        executor.executor_id: executor.measured_rate for executor in active_executors
+    }
 
     rows = database.session.execute(
         select(
             Node.id,
             Node.public_name,
+            Executor.id,
             Executor.backend_kind,
-            Executor.measured_rate,
             func.count(CompletionResult.id),
             func.sum(CompletionResult.candidates_tested),
             func.max(Assignment.completed_at),
@@ -216,7 +223,6 @@ def _contributors(
             Node.public_name,
             Executor.id,
             Executor.backend_kind,
-            Executor.measured_rate,
         )
     ).all()
 
@@ -225,8 +231,8 @@ def _contributors(
         (
             node_id,
             public_name,
+            executor_id,
             backend_kind,
-            measured_rate,
             assignment_count,
             candidate_count,
             completed_at,
@@ -237,7 +243,7 @@ def _contributors(
         )
         aggregate.add_executor(
             backend_kind=backend_kind,
-            measured_rate=measured_rate,
+            current_rate=current_rates.get(executor_id),
             maximum_effective_rate=maximum_effective_rate,
             assignment_count=assignment_count,
             candidate_count=candidate_count,
@@ -261,7 +267,7 @@ def _contributors(
                     for kind in BACKEND_KINDS
                     if kind in aggregate.backend_kinds
                 ),
-                combined_effective_rate=(
+                combined_current_rate=(
                     aggregate.effective_rate if aggregate.has_effective_rate else None
                 ),
                 accepted_assignments=aggregate.accepted_assignments,
@@ -276,6 +282,23 @@ def _format_count(value: int) -> str:
     """Format an exact integer for public display without losing precision."""
 
     return f"{value:,}"
+
+
+def _human_count(value: int) -> str:
+    """Format a large candidate count for comparison while preserving exact totals."""
+
+    units = (
+        (1_000_000_000_000_000, "quadrillion"),
+        (1_000_000_000_000, "trillion"),
+        (1_000_000_000, "billion"),
+        (1_000_000, "million"),
+    )
+    for scale, label in units:
+        if value >= scale:
+            scaled = value / scale
+            precision = 1 if scaled >= 10 else 2
+            return f"{scaled:.{precision}f} {label}"
+    return _format_count(value)
 
 
 def _human_rate(candidates_per_second: int) -> str:
@@ -325,6 +348,7 @@ def _page_context(
     return {
         "overview": overview,
         "format_count": _format_count,
+        "human_count": _human_count,
         "human_rate": _human_rate,
         "megahash_rate": _megahash_rate,
         "test_preview": test_preview,
@@ -388,7 +412,9 @@ def campaign_stats() -> ResponseReturnValue:
         if disclosed_at is not None
     ]
     contributors = _contributors(
-        campaign.id, current_app.config["MAX_EFFECTIVE_EXECUTOR_RATE"]
+        campaign.id,
+        overview.active_executors,
+        current_app.config["MAX_EFFECTIVE_EXECUTOR_RATE"],
     )
     return render_template(
         "stats.html",

@@ -214,6 +214,17 @@ Mark only executors on controlled CPU, CUDA and FPGA hosts as trusted:
 ./deploy/admin.sh executor-trust CPU_EXECUTOR_UUID
 ```
 
+When every backend registered to a controlled node should be authoritative,
+review the node and apply the decision to its current executors together:
+
+```sh
+./deploy/admin.sh executor-list --node NODE_UUID
+./deploy/admin.sh node-trust NODE_UUID
+```
+
+The command does not automatically trust executors registered later. Review and
+trust those executors separately.
+
 A trusted executor's complete result is authoritative for coverage. Never grant
 trust to a volunteer executor merely because it reports an official version or
 passes the known-answer diagnostics.
@@ -471,6 +482,7 @@ Use these commands to inspect identity, health and provenance:
 
 ```sh
 ./deploy/admin.sh node-list
+./deploy/admin.sh node-list --active-campaign
 ./deploy/admin.sh executor-list
 ./deploy/admin.sh diagnostic-result-list --executor EXECUTOR_UUID
 ```
@@ -480,7 +492,14 @@ Trust and untrust affect authoritative validation but do not erase evidence:
 ```sh
 ./deploy/admin.sh executor-trust EXECUTOR_UUID
 ./deploy/admin.sh executor-untrust EXECUTOR_UUID
+./deploy/admin.sh node-trust NODE_UUID
+./deploy/admin.sh node-untrust NODE_UUID
 ```
+
+`node-list --active-campaign` omits nodes that have never received work from the
+active campaign. Its executor counts show how many registered executors are
+trusted, how many currently hold live campaign leases and whether those active
+executors are trusted.
 
 Revoke a compromised node credential explicitly:
 
