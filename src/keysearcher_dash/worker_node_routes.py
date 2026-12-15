@@ -7,6 +7,7 @@ from flask import Blueprint, Response, jsonify
 
 from keysearcher_dash.database import database
 from keysearcher_dash.models import Node
+from keysearcher_dash.node_profiles import issue_profile_claim
 from keysearcher_dash.worker_transport import (
     JsonObject,
     RequestConflictError,
@@ -63,6 +64,20 @@ def get_node(node_id: uuid.UUID) -> Response:
     return jsonify(node_json(node))
 
 
+def create_profile_claim(node_id: uuid.UUID) -> Response:
+    """Issue a one-time browser link to edit the node's public profile."""
+
+    node = authenticate_node(node_id)
+    if isinstance(node, Response):
+        return node
+    node = database.session.get(Node, node.id, with_for_update=True)
+    if node is None:
+        return problem(404, "node_not_found", "Node not found")
+    profile_path = issue_profile_claim(node)
+    database.session.commit()
+    return jsonify({"profile_path": profile_path})
+
+
 def register_node_routes(blueprint: Blueprint) -> None:
     """Register node endpoints on the worker v1 blueprint."""
 
@@ -71,4 +86,9 @@ def register_node_routes(blueprint: Blueprint) -> None:
         "/nodes/<uuid:node_id>",
         view_func=get_node,
         methods=["GET"],
+    )
+    blueprint.add_url_rule(
+        "/nodes/<uuid:node_id>/profile-claim",
+        view_func=create_profile_claim,
+        methods=["POST"],
     )

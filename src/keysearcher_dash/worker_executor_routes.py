@@ -19,6 +19,7 @@ from keysearcher_dash.executor_lifecycle import (
     record_diagnostic_result,
     register_executor_configuration,
 )
+from keysearcher_dash.public_profiles import validate_hardware_model
 from keysearcher_dash.reference import reference_verifier
 from keysearcher_dash.scheduler import AllocationLimits, allocate_work
 from keysearcher_dash.work_sizing import validate_benchmark_rate
@@ -43,7 +44,7 @@ def register_executor(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
     try:
         body = json_object(
             {"backend_kind", "worker_version"},
-            {"backend_version", "configuration_fingerprint"},
+            {"backend_version", "configuration_fingerprint", "hardware_model"},
         )
         backend_kind = body["backend_kind"]
         worker_version = body["worker_version"]
@@ -53,6 +54,12 @@ def register_executor(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
         # they later upgrade and report the complete identity.
         backend_version = body.get("backend_version", worker_version)
         configuration_fingerprint = body.get("configuration_fingerprint", "legacy")
+        hardware_model_value = body.get("hardware_model")
+        hardware_model = (
+            validate_hardware_model(hardware_model_value)
+            if hardware_model_value is not None
+            else None
+        )
         if not isinstance(backend_kind, str) or backend_kind not in BACKEND_KIND_SET:
             raise ValueError(f"backend_kind must be one of: {BACKEND_KIND_LABEL}")
         if not isinstance(worker_version, str) or not 1 <= len(worker_version) <= 64:
@@ -82,6 +89,7 @@ def register_executor(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
                 configuration_fingerprint=configuration_fingerprint,
             ),
             current_app.config["TIME_PROVIDER"](),
+            hardware_model=hardware_model,
         )
         executor = registration.executor
         return {
@@ -91,6 +99,7 @@ def register_executor(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
             "backend_version": executor.backend_version,
             "configuration_fingerprint": executor.configuration_fingerprint,
             "configuration_generation": executor.configuration_generation,
+            "hardware_model": executor.hardware_model,
             "trusted": executor.trusted,
         }, 201 if registration.created else 200
 

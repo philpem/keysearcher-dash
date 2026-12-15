@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+
+{% block title %}Name your contributor node{% endblock %}
+
+{% block header %}
+<header class="page-header border-bottom">
+  <div class="container py-4">
+    <p class="eyebrow mb-1">Contributor profile</p>
+    <h1 class="h2 mb-0">Name your node</h1>
+  </div>
+</header>
+{% endblock %}
+
+{% block content %}
+<section class="access-panel" aria-labelledby="profile-heading">
+  <h2 id="profile-heading" class="h4">Public contributor details</h2>
+  <p class="text-secondary">These details appear on the public statistics page after this node has accepted work. Leave either field empty to omit it. Do not include contact details or other personal information.</p>
+  {% if saved %}<div class="alert alert-success" role="status">Your public profile has been saved.</div>{% endif %}
+  {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+  <form method="post" action="{{ url_for('node_profiles.update_profile', node_id=node.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="mb-3">
+      <label class="form-label" for="public-name">Node name</label>
+      <input class="form-control" id="public-name" name="public_name" maxlength="80" value="{{ supplied_name if supplied_name is not none else (node.public_name or '') }}">
+      <div class="form-text">For example, “Phil’s workstation” or “Cambridge FPGA”.</div>
+    </div>
+    <div class="mb-3">
+      <label class="form-label" for="public-description">Description</label>
+      <textarea class="form-control" id="public-description" name="public_description" maxlength="240" rows="3">{{ supplied_description if supplied_description is not none else (node.public_description or '') }}</textarea>
+      <div class="form-text">Up to 240 characters. This text is public.</div>
+    </div>
+    <button class="btn btn-accent" type="submit">Save public profile</button>
+  </form>
+</section>
+{% endblock %}

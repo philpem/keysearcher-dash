@@ -133,7 +133,7 @@
 
 <section aria-labelledby="contributors-heading">
   <h2 id="contributors-heading" class="h3 mb-2">Contributors</h2>
-  <p class="text-secondary">Nodes appear after their work has been accepted. Names are optional; otherwise a shortened identifier is shown. Current rates include only backends with live work leases and use the same policy cap as the campaign estimate; MH/s means millions of candidate keys tested per second.</p>
+  <p class="text-secondary">Nodes appear after their work has been accepted. Names and descriptions are optional; otherwise a shortened identifier is shown. Processor models are reported by each worker. Current rates include only processors with live work leases and use the same policy cap as the campaign estimate; MH/s means millions of candidate keys tested per second.</p>
   {% if contributors %}
   <div class="table-responsive rounded-3 border" tabindex="0" role="region" aria-label="Contributor statistics">
     <table class="table table-dark table-hover align-middle mb-0">
@@ -150,7 +150,10 @@
       <tbody>
         {% for contributor in contributors %}
         <tr>
-          <th scope="row">{{ contributor.display_name }}</th>
+          <th scope="row">
+            {{ contributor.display_name }}
+            {% if contributor.public_description %}<span class="contributor-description">{{ contributor.public_description }}</span>{% endif %}
+          </th>
           <td>{{ contributor.backend_labels|join(" + ") }}</td>
           <td class="text-nowrap">
             {% if contributor.combined_current_rate is not none %}
@@ -163,6 +166,13 @@
           <td>{{ format_count(contributor.accepted_candidates) }}</td>
           <td><time datetime="{{ contributor.last_result_at.isoformat() }}">{{ contributor.last_result_at.strftime("%Y-%m-%d %H:%M UTC") }}</time></td>
         </tr>
+        {% for processor in contributor.processors %}
+        <tr class="processor-row">
+          <td colspan="2" class="processor-detail"><em>↳ {{ processor.backend_label }} — {{ processor.hardware_model or "Model not reported" }}</em></td>
+          <td class="text-nowrap"><em>{% if processor.current_rate is not none %}{{ megahash_rate(processor.current_rate) }}{% else %}<span class="text-secondary">Inactive</span>{% endif %}</em></td>
+          <td colspan="3" class="text-secondary"><em>Per-processor rate</em></td>
+        </tr>
+        {% endfor %}
         {% endfor %}
       </tbody>
     </table>

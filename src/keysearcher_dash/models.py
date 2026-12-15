@@ -153,6 +153,12 @@ class Node(Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     credential_digest: Mapped[bytes] = mapped_column(LargeBinary(32))
     public_name: Mapped[str | None] = mapped_column(String(80))
+    public_description: Mapped[str | None] = mapped_column(String(240))
+    administrator_name_override: Mapped[str | None] = mapped_column(String(80))
+    profile_claim_digest: Mapped[bytes | None] = mapped_column(LargeBinary(32))
+    profile_claim_expires_at: Mapped[dt.datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
     registered_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: dt.datetime.now(dt.UTC)
     )
@@ -190,6 +196,7 @@ class Executor(Base):
     worker_version: Mapped[str] = mapped_column(String(64))
     backend_version: Mapped[str] = mapped_column(String(64))
     configuration_fingerprint: Mapped[str] = mapped_column(String(128))
+    hardware_model: Mapped[str | None] = mapped_column(String(80))
     measured_rate: Mapped[int | None] = mapped_column(BigInteger)
     configuration_generation: Mapped[int] = mapped_column(Integer, default=0)
     trusted: Mapped[bool] = mapped_column(default=False)
@@ -501,6 +508,8 @@ class AdministrativeEvent(Base):
             "'campaign_published', 'campaign_unpublished', "
             "'candidate_disclosed', 'executor_trusted', 'executor_untrusted', "
             "'node_revoked', 'node_public_name_changed', "
+            "'node_public_profile_changed', "
+            "'node_public_profile_moderated', "
             "'backend_results_rework_requested')",
             name="administrative_event_type_valid",
         ),

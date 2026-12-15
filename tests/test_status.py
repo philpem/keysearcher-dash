@@ -88,12 +88,15 @@ def _executor(
     node_id: uuid.UUID | None = None,
     node: Node | None = None,
     trusted: bool = False,
+    hardware_model: str | None = None,
+    public_description: str | None = None,
 ) -> Executor:
     if node is None:
         node = Node(
             id=node_id or uuid.uuid4(),
             credential_digest=bytes(32),
             public_name=public_name,
+            public_description=public_description,
             registered_at=NOW,
         )
     executor = Executor(
@@ -103,6 +106,7 @@ def _executor(
         worker_version="dashboard-test/1",
         backend_version=f"{backend_kind}-private-build",
         configuration_fingerprint=f"{backend_kind}-private-configuration",
+        hardware_model=hardware_model,
         measured_rate=measured_rate,
         trusted=trusted,
         registered_at=NOW,
@@ -417,16 +421,26 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
             public_name="Project CPU",
             node_id=named_node_id,
             trusted=True,
+            hardware_model="AMD Ryzen 9 5950X",
+            public_description="A quiet workstation in Cambridge.",
         )
         contributor_gpu = _executor(
             backend_kind="cuda",
             measured_rate=20_000_000,
             node=contributor.node,
+            hardware_model="NVIDIA GeForce RTX 3060",
+        )
+        new_active_gpu = _executor(
+            backend_kind="sycl",
+            measured_rate=30_000,
+            node=contributor.node,
+            hardware_model="Intel Arc Pro A40",
         )
         anonymous_contributor = _executor(
             backend_kind="cuda",
             measured_rate=20_000,
             node_id=hidden_node_id,
+            hardware_model="AMD Radeon RX 7800 XT",
         )
         hidden = _executor(
             backend_kind="fpga",
@@ -441,6 +455,7 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
         _assignment(campaign, hidden, 2)
         _assignment(campaign, contributor, 4)
         _assignment(campaign, contributor_gpu, 5)
+        _assignment(campaign, new_active_gpu, 6)
         database.session.add_all(
             [
                 CompletionResult(
@@ -485,8 +500,17 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
     assert withheld_key.hex() not in withheld.text
     assert "Project CPU" in withheld.text
     assert "CPU + GPU (CUDA)" in withheld.text
-    assert "20.01 MH/s" in withheld.text
-    assert "Current rates include only backends with live work leases" in withheld.text
+    assert "20.04 MH/s" in withheld.text
+    assert (
+        "Current rates include only processors with live work leases" in withheld.text
+    )
+    assert "AMD Ryzen 9 5950X" in withheld.text
+    assert "NVIDIA GeForce RTX 3060" in withheld.text
+    assert "Intel Arc Pro A40" in withheld.text
+    assert "AMD Radeon RX 7800 XT" in withheld.text
+    assert "0.01 MH/s" in withheld.text
+    assert "20.00 MH/s" in withheld.text
+    assert "A quiet workstation in Cambridge." in withheld.text
     assert "Accepted search coverage" in withheld.text
     assert "Trusted executors are authoritative" in withheld.text
     assert "Trusted node" not in withheld.text
@@ -496,6 +520,28 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
     assert str(named_node_id) not in withheld.text
     assert str(hidden_node_id) not in withheld.text
     assert private_fingerprint not in withheld.text
+
+    with status_app.app_context():
+        named_node = database.session.get(Node, named_node_id)
+        assert named_node is not None
+        named_node.administrator_name_override = "Moderated contributor"
+        database.session.commit()
+
+    moderated = status_client.get("/stats")
+    assert "Moderated contributor" in moderated.text
+    assert "Project CPU" not in moderated.text
+    assert "A quiet workstation in Cambridge." in moderated.text
+
+    with status_app.app_context():
+        named_node = database.session.get(Node, named_node_id)
+        assert named_node is not None
+        named_node.administrator_name_override = None
+        database.session.commit()
+
+    restored_profile = status_client.get("/stats")
+    assert "Moderated contributor" not in restored_profile.text
+    assert "Project CPU" in restored_profile.text
+    assert "A quiet workstation in Cambridge." in restored_profile.text
 
     with status_app.app_context():
         database.session.add(
@@ -553,5 +599,5 @@ def test_dashboard_query_count_is_independent_of_contributor_count(
         event.remove(engine, "before_cursor_execute", record_statement)
 
     assert response.status_code == 200
-    assert len(statements) == 4
+    assert len(statements) == 5
     assert "Contributor 7" in response.text

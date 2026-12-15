@@ -94,6 +94,37 @@ def test_configuration_change_advances_generation_and_resets_benchmark(
         assert changed.executor.measured_rate is None
 
 
+def test_hardware_model_change_preserves_executor_qualification(lifecycle_app) -> None:
+    """Correcting public presentation metadata must not alter compute identity."""
+
+    with lifecycle_app.app_context():
+        node = _node()
+        executor_id = uuid.uuid4()
+        created = register_executor_configuration(
+            database.session,
+            node.id,
+            executor_id,
+            _configuration(),
+            NOW,
+            hardware_model="NVIDIA RTX 3060",
+        )
+        database.session.flush()
+        created.executor.measured_rate = 12_000_000
+
+        updated = register_executor_configuration(
+            database.session,
+            node.id,
+            executor_id,
+            _configuration(),
+            NOW,
+            hardware_model="NVIDIA GeForce RTX 3060",
+        )
+
+        assert updated.executor.hardware_model == "NVIDIA GeForce RTX 3060"
+        assert updated.executor.configuration_generation == 0
+        assert updated.executor.measured_rate == 12_000_000
+
+
 def test_executor_identity_cannot_move_between_nodes(lifecycle_app) -> None:
     """Ownership conflicts are detected inside the locked transaction."""
 

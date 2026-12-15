@@ -84,6 +84,8 @@ def register_executor_configuration(
     executor_id: uuid.UUID,
     configuration: ExecutorConfiguration,
     now: dt.datetime,
+    *,
+    hardware_model: str | None = None,
 ) -> ExecutorRegistration:
     """Create or update one executor while holding its configuration row lock.
 
@@ -101,6 +103,7 @@ def register_executor_configuration(
             worker_version=configuration.worker_version,
             backend_version=configuration.backend_version,
             configuration_fingerprint=configuration.configuration_fingerprint,
+            hardware_model=hardware_model,
             configuration_generation=0,
             trusted=False,
         )
@@ -120,6 +123,9 @@ def register_executor_configuration(
     executor.worker_version = configuration.worker_version
     executor.backend_version = configuration.backend_version
     executor.configuration_fingerprint = configuration.configuration_fingerprint
+    # Presentation metadata is deliberately not part of compute identity. A
+    # corrected product label must not invalidate benchmark or diagnostic work.
+    executor.hardware_model = hardware_model
     if configuration_changed:
         executor.configuration_generation += 1
         executor.measured_rate = None

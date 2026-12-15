@@ -101,6 +101,7 @@ def active_executors(
             Executor.id,
             Node.id,
             Node.public_name,
+            Node.administrator_name_override,
             Executor.backend_kind,
             Executor.measured_rate,
             Executor.last_seen_at,
@@ -116,7 +117,31 @@ def active_executors(
         )
         .distinct()
     ).all()
-    return tuple(ActiveExecutor(*row) for row in rows)
+    executors = []
+    for row in rows:
+        (
+            executor_id,
+            node_id,
+            owner_name,
+            administrator_name,
+            backend_kind,
+            measured_rate,
+            last_seen_at,
+            trusted,
+        ) = row
+        public_name = administrator_name or owner_name
+        executors.append(
+            ActiveExecutor(
+                executor_id=executor_id,
+                node_id=node_id,
+                node_public_name=public_name,
+                backend_kind=backend_kind,
+                measured_rate=measured_rate,
+                last_seen_at=last_seen_at,
+                trusted=trusted,
+            )
+        )
+    return tuple(executors)
 
 
 def active_search_status(

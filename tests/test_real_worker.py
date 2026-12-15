@@ -386,7 +386,7 @@ def test_staging_campaign_a_two_trusted_workers(postgres_app, tmp_path: Path) ->
             # Node identities are public only after accepted work and remain
             # redacted; executor identities remain CLI-only provenance.
             assert f"{node_id[:8]}…{node_id[-4:]}" in disclosed_page
-            listing = runner.invoke(args=["executor-list", "--node", node_id])
+            listing = runner.invoke(args=["executor-list", executor_id])
             assert listing.exit_code == 0, listing.output
             assert executor_id in listing.output
     finally:
