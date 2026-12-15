@@ -230,21 +230,6 @@ body {
   outline-offset: 3px;
 }
 
-.trusted-node-marker {
-  display: inline-flex;
-  width: 1.15rem;
-  height: 1.15rem;
-  margin-left: 0.3rem;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--site-accent);
-  border-radius: 50%;
-  color: var(--site-accent-strong);
-  font-size: 0.72rem;
-  line-height: 1;
-  vertical-align: text-bottom;
-}
-
 footer {
   background: #091522;
 }
