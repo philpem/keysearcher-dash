@@ -1,6 +1,7 @@
 """Disclosure, aggregation and rendering tests for the public dashboard."""
 
 import datetime as dt
+import hashlib
 import uuid
 
 import pytest
@@ -172,17 +173,31 @@ def test_no_campaign_and_empty_campaign_are_complete_pages(
     assert home.status_code == 200
     assert "Searching a recovered cryptographic keyspace" in home.text
     assert "A public, privacy-conscious view" not in home.text
-    assert 'href="/static/vendor/bootstrap/bootstrap.min.css"' in home.text
-    assert 'href="/static/site.css"' in home.text
     assert "style-src 'self'" in home.headers["Content-Security-Policy"]
     assert "form-action 'self'" in home.headers["Content-Security-Policy"]
     bootstrap = status_client.get("/static/vendor/bootstrap/bootstrap.min.css")
     assert bootstrap.status_code == 200
     assert b"Bootstrap  v5.3.9" in bootstrap.data
     assert bootstrap.headers["Cache-Control"] == "public, max-age=3600"
+    bootstrap_version = hashlib.sha256(bootstrap.data).hexdigest()[:16]
+    assert (
+        f'href="/static/vendor/bootstrap/bootstrap.min.css?v={bootstrap_version}"'
+    ) in home.text
+    versioned_bootstrap = status_client.get(
+        f"/static/vendor/bootstrap/bootstrap.min.css?v={bootstrap_version}"
+    )
+    assert versioned_bootstrap.headers["Cache-Control"] == (
+        "public, max-age=31536000, immutable"
+    )
+    stale_bootstrap = status_client.get(
+        "/static/vendor/bootstrap/bootstrap.min.css?v=stale"
+    )
+    assert stale_bootstrap.headers["Cache-Control"] == "public, max-age=3600"
     site_stylesheet = status_client.get("/static/site.css")
     assert site_stylesheet.status_code == 200
     assert site_stylesheet.headers["Cache-Control"] == "public, max-age=3600"
+    site_version = hashlib.sha256(site_stylesheet.data).hexdigest()[:16]
+    assert f'href="/static/site.css?v={site_version}"' in home.text
     assert home.headers["Cache-Control"] == "no-store"
 
     join = status_client.get("/join")

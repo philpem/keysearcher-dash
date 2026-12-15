@@ -38,7 +38,13 @@ def _deployment_fixture(
     deployment = tmp_path / "deployment"
     scripts = deployment / "deploy"
     scripts.mkdir(parents=True)
-    for name in ("admin.sh", "backup.sh", "deploy.sh", "rollback.sh"):
+    for name in (
+        "admin.sh",
+        "backup.sh",
+        "deploy.sh",
+        "prune-application-images.sh",
+        "rollback.sh",
+    ):
         shutil.copy2(REPOSITORY_ROOT / "deploy" / name, scripts / name)
 
     (deployment / "compose.production.yaml").write_text("services: {}\n")
@@ -54,9 +60,32 @@ def _deployment_fixture(
     admin_log = tmp_path / "admin.log"
     _write_executable(
         command_directory / "docker",
-        """
+        f"""
         #!/bin/sh
         printf '%s\n' "$*" >>"$FAKE_DOCKER_LOG"
+        if [ "${{1:-}}" = image ]; then
+            case "${{2:-}}" in
+                ls)
+                    printf '%s\n' image-new image-current image-old
+                    exit 0
+                    ;;
+                inspect)
+                    image_id=""
+                    for argument in "$@"; do
+                        image_id=$argument
+                    done
+                    case "$image_id" in
+                        image-new) printf '%s\n' '{NEW_IMAGE}' ;;
+                        image-current) printf '%s\n' '{CURRENT_IMAGE}' ;;
+                        image-old) printf '%s\n' '{PREVIOUS_IMAGE}' ;;
+                    esac
+                    exit 0
+                    ;;
+                rm)
+                    exit 0
+                    ;;
+            esac
+        fi
         case "$*" in
             *"exec -T database pg_dump"*)
                 printf '%s\n' 'CREATE TABLE deployment_test (id integer);'
@@ -199,7 +228,11 @@ def test_normal_deployment_retains_application_maintenance(tmp_path: Path) -> No
     assert (deployment / "current-image").read_text().strip() == NEW_IMAGE
     assert (deployment / "previous-image").read_text().strip() == CURRENT_IMAGE
     assert "protocol-retention-prune" in Path(environment["FAKE_ADMIN_LOG"]).read_text()
-    assert "alembic upgrade head" in Path(environment["FAKE_DOCKER_LOG"]).read_text()
+    docker_log = Path(environment["FAKE_DOCKER_LOG"]).read_text()
+    assert "alembic upgrade head" in docker_log
+    assert "image rm image-old" in docker_log
+    assert "image rm image-current" not in docker_log
+    assert "image rm image-new" not in docker_log
 
 
 @pytest.mark.parametrize("application_available", [True, False])
@@ -223,6 +256,9 @@ def test_rollback_does_not_depend_on_the_current_application(
     assert not Path(environment["FAKE_ADMIN_LOG"]).exists()
     docker_log = Path(environment["FAKE_DOCKER_LOG"]).read_text()
     assert "alembic upgrade head" not in docker_log
+    assert "image rm image-new" in docker_log
+    assert "image rm image-current" not in docker_log
+    assert "image rm image-old" not in docker_log
 
 
 def test_restore_waits_for_the_target_database(tmp_path: Path) -> None:
