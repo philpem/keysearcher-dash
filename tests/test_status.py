@@ -455,6 +455,18 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
             node=contributor.node,
             hardware_model="Intel Arc Pro A40",
         )
+        retired_gpu = _executor(
+            backend_kind="cuda",
+            measured_rate=35_000_000,
+            node=contributor.node,
+            hardware_model="NVIDIA GeForce RTX 4060",
+        )
+        active_unbenchmarked_fpga = _executor(
+            backend_kind="fpga",
+            measured_rate=None,
+            node=contributor.node,
+            hardware_model="Test FPGA",
+        )
         anonymous_contributor = _executor(
             backend_kind="cuda",
             measured_rate=20_000,
@@ -466,8 +478,13 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
             measured_rate=30_000,
             public_name="Registered but hidden",
         )
+        # The processor list is a current-state view: the retired GPU has only
+        # completed work, while the unbenchmarked FPGA has a live lease.
         first_assignment = _assignment(campaign, contributor, 0, state="completed")
         gpu_assignment = _assignment(campaign, contributor_gpu, 3, state="completed")
+        retired_gpu_assignment = _assignment(
+            campaign, retired_gpu, 7, state="completed"
+        )
         second_assignment = _assignment(
             campaign, anonymous_contributor, 1, state="completed"
         )
@@ -475,6 +492,7 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
         _assignment(campaign, contributor, 4)
         _assignment(campaign, contributor_gpu, 5)
         _assignment(campaign, new_active_gpu, 6)
+        _assignment(campaign, active_unbenchmarked_fpga, 8)
         database.session.add_all(
             [
                 CompletionResult(
@@ -495,6 +513,14 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
                 ),
                 CompletionResult(
                     assignment=gpu_assignment,
+                    outcome="not_found",
+                    candidates_tested=1_234_567,
+                    elapsed_ms=10_000,
+                    accepted=True,
+                    validated_at=NOW,
+                ),
+                CompletionResult(
+                    assignment=retired_gpu_assignment,
                     outcome="not_found",
                     candidates_tested=1_234_567,
                     elapsed_ms=10_000,
@@ -526,7 +552,10 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
     assert "AMD Ryzen 9 5950X" in withheld.text
     assert "NVIDIA GeForce RTX 3060" in withheld.text
     assert "Intel Arc Pro A40" in withheld.text
-    assert "AMD Radeon RX 7800 XT" in withheld.text
+    assert "NVIDIA GeForce RTX 4060" not in withheld.text
+    assert "Test FPGA" in withheld.text
+    assert "Rate unavailable" in withheld.text
+    assert "AMD Radeon RX 7800 XT" not in withheld.text
     assert "0.01 MH/s" in withheld.text
     assert "20.00 MH/s" in withheld.text
     assert "A quiet workstation in Cambridge." in withheld.text
@@ -593,6 +622,7 @@ def test_dashboard_query_count_is_independent_of_contributor_count(
                 public_name=f"Contributor {index}",
             )
             assignment = _assignment(campaign, executor, index, state="completed")
+            _assignment(campaign, executor, index + 8)
             database.session.add(
                 CompletionResult(
                     assignment=assignment,

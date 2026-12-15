@@ -233,7 +233,7 @@ def _contributors(
     active_executors: tuple[ActiveExecutor, ...],
     maximum_effective_rate: int,
 ) -> list[ContributorStatus]:
-    """Return accepted contributors and campaign-participating processors."""
+    """Return accepted contributors with their currently active processors."""
 
     current_rates = {
         executor.executor_id: executor.measured_rate for executor in active_executors
@@ -245,7 +245,6 @@ def _contributors(
             Node.public_name,
             Node.public_description,
             Node.administrator_name_override,
-            Executor.id,
             Executor.backend_kind,
             func.count(CompletionResult.id),
             func.sum(CompletionResult.candidates_tested),
@@ -264,26 +263,22 @@ def _contributors(
             Node.public_name,
             Node.public_description,
             Node.administrator_name_override,
-            Executor.id,
             Executor.backend_kind,
         )
     ).all()
 
     aggregates: dict[uuid.UUID, _ContributorAggregate] = {}
-    accepted_executor_ids: set[uuid.UUID] = set()
     for row in rows:
         (
             node_id,
             public_name,
             public_description,
             administrator_name_override,
-            executor_id,
             backend_kind,
             assignment_count,
             candidate_count,
             completed_at,
         ) = row
-        accepted_executor_ids.add(executor_id)
         effective_name = administrator_name_override or public_name
         aggregate = aggregates.setdefault(
             node_id,
@@ -299,11 +294,12 @@ def _contributors(
             completed_at=completed_at,
         )
 
-    # Once a node has accepted work, disclose processors which either accepted
-    # work in this campaign or currently hold a live campaign lease. This shows
-    # newly added active processors without accumulating obsolete registrations.
-    participating_executor_ids = accepted_executor_ids | set(current_rates)
-    if aggregates and participating_executor_ids:
+    # Accepted results establish the contributor's historical totals and make
+    # its node visible. Processor rows describe current operating state, so only
+    # executors with a live campaign lease belong here. Including every executor
+    # that previously contributed would retain replaced or re-registered devices.
+    active_executor_ids = set(current_rates)
+    if aggregates and active_executor_ids:
         processor_rows = database.session.execute(
             select(
                 Executor.id,
@@ -312,7 +308,7 @@ def _contributors(
                 Executor.hardware_model,
             ).where(
                 Executor.node_id.in_(aggregates),
-                Executor.id.in_(participating_executor_ids),
+                Executor.id.in_(active_executor_ids),
             )
         ).all()
         for executor_id, node_id, backend_kind, hardware_model in processor_rows:
