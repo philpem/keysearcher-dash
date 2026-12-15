@@ -179,7 +179,11 @@ def test_no_campaign_and_empty_campaign_are_complete_pages(
     bootstrap = status_client.get("/static/vendor/bootstrap/bootstrap.min.css")
     assert bootstrap.status_code == 200
     assert b"Bootstrap  v5.3.9" in bootstrap.data
-    assert status_client.get("/static/site.css").status_code == 200
+    assert bootstrap.headers["Cache-Control"] == "public, max-age=3600"
+    site_stylesheet = status_client.get("/static/site.css")
+    assert site_stylesheet.status_code == 200
+    assert site_stylesheet.headers["Cache-Control"] == "public, max-age=3600"
+    assert home.headers["Cache-Control"] == "no-store"
 
     join = status_client.get("/join")
     assert 'install -d -m 700 "$HOME/.local/state/keysearcher/node"' in join.text

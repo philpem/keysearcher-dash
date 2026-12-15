@@ -1,10 +1,18 @@
-"""Baseline response protections applied to every application route."""
+"""Baseline response protections and cache policy for application responses."""
 
-from flask import Response
+from flask import Response, request
+
+STATIC_CACHE_SECONDS = 3600
 
 
 def apply_response_security(response: Response) -> Response:
-    """Apply browser defenses that are valid for both HTML and API responses."""
+    """Apply browser defenses and route-appropriate cache controls.
+
+    Dynamic responses can contain current campaign or session state and must
+    never be retained. Static assets are public and identical for every user,
+    so a bounded cache lifetime avoids repeatedly serving and compressing the
+    same stylesheets while still allowing deployments to update them promptly.
+    """
 
     # The dashboard's only browser dependency is its same-origin stylesheet.
     # Scripts and every other resource type remain disabled by default.
@@ -14,7 +22,10 @@ def apply_response_security(response: Response) -> Response:
     )
     response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
     response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
-    response.headers["Cache-Control"] = "no-store"
+    if request.endpoint == "static":
+        response.headers["Cache-Control"] = f"public, max-age={STATIC_CACHE_SECONDS}"
+    else:
+        response.headers["Cache-Control"] = "no-store"
     response.headers["Permissions-Policy"] = (
         "camera=(), geolocation=(), microphone=(), payment=(), usb=()"
     )
