@@ -1,8 +1,7 @@
 <!doctype html>
 {#
-  Shared public-site shell. Bootstrap is served locally and the navigation uses
-  its CSS-only components, preserving the same-origin, script-free browser
-  boundary enforced by the response Content Security Policy.
+  Shared public-site shell. Browser assets are served locally, preserving the
+  same-origin boundary enforced by the response Content Security Policy.
 #}
 <html lang="en" data-bs-theme="dark">
   <head>
@@ -44,5 +43,6 @@
         <p class="mb-0">Candidate evidence remains private until an explicit disclosure decision.</p>
       </div>
     </footer>
+    {% block scripts %}{% endblock %}
   </body>
 </html>

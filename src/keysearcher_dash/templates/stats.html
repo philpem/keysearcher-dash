@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+{% extends base_template|default("base.html") %}
 
 {% block title %}CMD05 search statistics{% endblock %}
 
@@ -17,6 +17,7 @@
 {% endblock %}
 
 {% block content %}
+<div id="live-stats" data-refresh-url="{{ url_for('status.campaign_stats_live', test='true' if test_preview else None) }}">
 {% if overview %}
 {% set campaign = overview.campaign %}
 {% set active_search = overview.active_search %}
@@ -133,25 +134,32 @@
 
 <section aria-labelledby="contributors-heading">
   <h2 id="contributors-heading" class="h3 mb-2">Contributors</h2>
-  <p class="text-secondary">Nodes appear after their work has been accepted. Names and descriptions are optional; otherwise a shortened identifier is shown. Processor models are reported by each worker. Current rates include only processors with live work leases and use the same policy cap as the campaign estimate; MH/s means millions of candidate keys tested per second.</p>
+  <p class="text-secondary">Nodes appear after their work has been accepted. Names and descriptions are optional; otherwise a shortened identifier is shown. A <span class="trusted-node" aria-hidden="true">✓</span> marks a node whose active processors are all trusted by an administrator. Processor models are reported by each worker. Current rates include only processors with live work leases and use the same policy cap as the campaign estimate; MH/s means millions of candidate keys tested per second.</p>
   {% if contributors %}
   <div class="table-responsive rounded-3 border" tabindex="0" role="region" aria-label="Contributor statistics">
-    <table class="table table-dark table-hover align-middle mb-0">
+    <table class="table table-dark table-hover align-middle mb-0" data-contributor-table>
       <thead>
         <tr>
-          <th scope="col">Node</th>
-          <th scope="col">Backends</th>
-          <th scope="col">Current rate</th>
-          <th scope="col">Accepted assignments</th>
-          <th scope="col">Candidates tested</th>
-          <th scope="col">Last accepted result</th>
+          <th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort-key="node" data-sort-type="text" data-sort-first="ascending">Node</button></th>
+          <th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort-key="backends" data-sort-type="text" data-sort-first="ascending">Backends</button></th>
+          <th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort-key="rate" data-sort-type="integer" data-sort-first="descending">Current rate</button></th>
+          <th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort-key="assignments" data-sort-type="integer" data-sort-first="descending">Accepted assignments</button></th>
+          <th scope="col" aria-sort="descending"><button type="button" class="sort-button" data-sort-key="candidates" data-sort-type="integer" data-sort-first="descending">Candidates tested</button></th>
+          <th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort-key="last-result" data-sort-type="text" data-sort-first="descending">Last accepted result</button></th>
         </tr>
       </thead>
-      <tbody>
-        {% for contributor in contributors %}
+      {% for contributor in contributors %}
+      <tbody data-contributor-group
+             data-sort-node="{{ contributor.display_name|lower }}"
+             data-sort-backends="{{ contributor.backend_labels|join(' + ')|lower }}"
+             data-sort-rate="{{ contributor.combined_current_rate if contributor.combined_current_rate is not none else -1 }}"
+             data-sort-assignments="{{ contributor.accepted_assignments }}"
+             data-sort-candidates="{{ contributor.accepted_candidates }}"
+             data-sort-last-result="{{ contributor.last_result_at.isoformat() }}">
         <tr>
           <th scope="row">
             {{ contributor.display_name }}
+            {% if contributor.all_active_processors_trusted %}<span class="trusted-node" title="All active processors are trusted by an administrator"><span aria-hidden="true">✓</span><span class="visually-hidden">All active processors are trusted by an administrator.</span></span>{% endif %}
             {% if contributor.public_description %}<span class="contributor-description">{{ contributor.public_description }}</span>{% endif %}
           </th>
           <td>{{ contributor.backend_labels|join(" + ") }}</td>
@@ -173,8 +181,8 @@
           <td colspan="3" class="text-secondary"><em>Per-processor rate</em></td>
         </tr>
         {% endfor %}
-        {% endfor %}
       </tbody>
+      {% endfor %}
     </table>
   </div>
   {% else %}
@@ -187,4 +195,9 @@
   <p class="text-secondary">Statistics will appear after an administrator creates a campaign.</p>
 </section>
 {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ static_asset_url('stats.js') }}" defer></script>
 {% endblock %}

@@ -17,10 +17,11 @@ def apply_response_security(response: Response) -> Response:
     same stylesheets while still allowing deployments to update them promptly.
     """
 
-    # The dashboard's only browser dependency is its same-origin stylesheet.
-    # Scripts and every other resource type remain disabled by default.
+    # The dashboard uses only content-versioned, same-origin styles and scripts.
+    # Every other resource type remains disabled by default.
     response.headers["Content-Security-Policy"] = (
-        "default-src 'none'; style-src 'self'; form-action 'self'; "
+        "default-src 'none'; style-src 'self'; script-src 'self'; "
+        "connect-src 'self'; form-action 'self'; "
         "base-uri 'none'; frame-ancestors 'none'"
     )
     response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
