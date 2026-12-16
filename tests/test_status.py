@@ -262,6 +262,12 @@ def test_no_campaign_and_empty_campaign_are_complete_pages(
     assert 'data-candidate-count="72057594037927936"' in faq.text
     assert 'data-reference-rate="35730092"' in faq.text
     assert "1 RTX 4060" in faq.text
+    assert "RTX 3060, RTX 4060, RTX 4090 and RTX 5090" in faq.text
+    assert "RTX 3060*" in faq.text
+    assert "RTX 4090*" in faq.text
+    assert "RTX 5090*" in faq.text
+    assert "Hover for more information." in faq.text
+    assert "*: estimated performance based on RTX4060 measurements." in faq.text
     assert "63.9 years" in faq.text
     assert "6.39 years" in faq.text
     assert "233 days" in faq.text
@@ -279,6 +285,10 @@ def test_no_campaign_and_empty_campaign_are_complete_pages(
     assert 'aria-current="page"' in faq.text
     duration_script = status_client.get("/static/duration.js")
     assert duration_script.status_code == 200
+    assert 'name: "RTX 3060*"' in duration_script.text
+    assert 'name: "RTX 4060"' in duration_script.text
+    assert 'name: "RTX 4090*"' in duration_script.text
+    assert 'name: "RTX 5090*"' in duration_script.text
     duration_script_version = hashlib.sha256(duration_script.data).hexdigest()[:16]
     assert f'src="/static/duration.js?v={duration_script_version}"' in faq.text
 
