@@ -25,7 +25,10 @@ from keysearcher_dash.models import (
 )
 from keysearcher_dash.reference import reference_verifier
 from keysearcher_dash.schedule import SCHEDULE_VERSION, CompiledShard, compile_schedule
-from keysearcher_dash.work_sizing import effective_executor_rate
+from keysearcher_dash.work_sizing import (
+    effective_executor_rate,
+    primary_work_candidate_budget,
+)
 
 
 @dataclass(frozen=True)
@@ -39,6 +42,8 @@ class AllocationLimits:
     maximum_effective_rate: int
     maximum_active_executors: int
     maximum_active_executors_per_node: int
+    minimum_primary_work_candidates: int
+    maximum_adaptive_work_seconds: int
 
 
 def allocation_capacity_available(
@@ -200,6 +205,16 @@ def _new_primary_work_unit(
         raise RuntimeError("executor has no valid measured rate")
     effective_rate = effective_executor_rate(rate, limits.maximum_effective_rate)
     budget = effective_rate * campaign.requested_work_seconds
+    if campaign.kind == "recovery":
+        # Recovery searches benefit from reducing durable work-unit history.
+        # Test campaigns retain their exact configured duration because their
+        # deliberately small assignments exercise concurrency and qualification.
+        budget = primary_work_candidate_budget(
+            effective_rate,
+            campaign.requested_work_seconds,
+            limits.minimum_primary_work_candidates,
+            limits.maximum_adaptive_work_seconds,
+        )
     end_group = end_for_candidate_budget(first_group, shard.end_group, budget)
     candidate_count = reference_verifier.candidate_count(first_group, end_group)
     work_unit = WorkUnit(

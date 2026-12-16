@@ -12,6 +12,38 @@ RATE_CHANGE_FACTOR = 4
 HISTORICAL_WEIGHT = 3
 
 
+def primary_work_candidate_budget(
+    effective_rate: int,
+    requested_seconds: int,
+    minimum_candidates: int,
+    maximum_adaptive_seconds: int,
+) -> int:
+    """Return a rate-aware candidate budget for one new primary work unit.
+
+    The configured duration determines the ordinary budget. Slow executors
+    receive enough candidates to reach ``minimum_candidates`` where possible,
+    but the adaptive extension is capped so a failed executor does not leave an
+    unreasonably large amount of work to repeat. A configured duration that
+    already exceeds the adaptive cap is never shortened.
+    """
+
+    if (
+        min(
+            effective_rate,
+            requested_seconds,
+            minimum_candidates,
+            maximum_adaptive_seconds,
+        )
+        <= 0
+    ):
+        raise ValueError("work sizing inputs must be positive")
+
+    requested_budget = effective_rate * requested_seconds
+    adaptive_duration = max(requested_seconds, maximum_adaptive_seconds)
+    adaptive_budget_limit = effective_rate * adaptive_duration
+    return min(max(requested_budget, minimum_candidates), adaptive_budget_limit)
+
+
 def effective_executor_rate(reported_rate: int, maximum_rate: int) -> int:
     """Bound a positive reported rate for scheduling and aggregate accounting."""
 

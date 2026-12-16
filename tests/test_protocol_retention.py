@@ -13,9 +13,11 @@ from keysearcher_dash.protocol_retention import (
 )
 
 
-def _idempotency_record(created_at: dt.datetime) -> IdempotencyRecord:
+def _idempotency_record(
+    created_at: dt.datetime, scope: str = "benchmark:test"
+) -> IdempotencyRecord:
     return IdempotencyRecord(
-        scope="benchmark:test",
+        scope=scope,
         idempotency_key=uuid.uuid4(),
         request_digest=bytes(32),
         response_status=200,
@@ -73,6 +75,12 @@ def test_retention_prunes_only_rows_older_than_each_policy_window() -> None:
             [
                 _idempotency_record(now - dt.timedelta(days=8)),
                 _idempotency_record(now - dt.timedelta(days=6)),
+                _idempotency_record(
+                    now - dt.timedelta(hours=25), "heartbeat:node:assignment"
+                ),
+                _idempotency_record(
+                    now - dt.timedelta(hours=23), "heartbeat:node:recent"
+                ),
                 SecurityEvent(
                     event_type="idempotency_conflict",
                     scope="old",
@@ -90,11 +98,12 @@ def test_retention_prunes_only_rows_older_than_each_policy_window() -> None:
             session,
             now=now,
             idempotency_retention_days=7,
+            heartbeat_idempotency_retention_hours=24,
             security_event_retention_days=90,
         )
         session.commit()
 
-        assert pruned.idempotency_records == 1
+        assert pruned.idempotency_records == 2
         assert pruned.security_events == 1
-        assert session.scalar(select(func.count()).select_from(IdempotencyRecord)) == 1
+        assert session.scalar(select(func.count()).select_from(IdempotencyRecord)) == 2
         assert session.scalar(select(func.count()).select_from(SecurityEvent)) == 1

@@ -50,6 +50,9 @@ def protocol_retention_prune() -> None:
         database.session,
         now=current_app.config["TIME_PROVIDER"](),
         idempotency_retention_days=current_app.config["IDEMPOTENCY_RETENTION_DAYS"],
+        heartbeat_idempotency_retention_hours=current_app.config[
+            "HEARTBEAT_IDEMPOTENCY_RETENTION_HOURS"
+        ],
         security_event_retention_days=current_app.config[
             "SECURITY_EVENT_RETENTION_DAYS"
         ],

@@ -1,16 +1,17 @@
 """Retention and aggregation policy for worker protocol bookkeeping.
 
-Idempotency outcomes must outlive ordinary client retries, but retaining them
-forever makes a public mutation endpoint an unbounded storage sink. Security
-events have a longer forensic lifetime and repeated conflicts in one scope are
-coalesced so event recording cannot itself amplify an abuse attempt.
+Durable mutation outcomes must outlive delayed client retries, while heartbeat
+outcomes cover only short liveness retries. Retaining either forever would make
+a public mutation endpoint an unbounded storage sink. Security events have a
+longer forensic lifetime and repeated conflicts in one scope are coalesced so
+event recording cannot itself amplify an abuse attempt.
 """
 
 import datetime as dt
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy import delete, select
+from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.orm import Session
 
 from keysearcher_dash.models import IdempotencyRecord, SecurityEvent
@@ -64,15 +65,28 @@ def prune_protocol_records(
     *,
     now: dt.datetime,
     idempotency_retention_days: int,
+    heartbeat_idempotency_retention_hours: int,
     security_event_retention_days: int,
 ) -> PrunedProtocolRecords:
-    """Delete protocol bookkeeping older than the configured retry/audit windows."""
+    """Delete protocol bookkeeping older than the configured retry/audit windows.
+
+    Heartbeats are harmless liveness updates and are retried over a short
+    interval, so their stored responses have a shorter lifetime than allocation,
+    completion and candidate-report outcomes that protect durable mutations.
+    """
 
     idempotency_cutoff = now - dt.timedelta(days=idempotency_retention_days)
+    heartbeat_cutoff = now - dt.timedelta(hours=heartbeat_idempotency_retention_hours)
     security_cutoff = now - dt.timedelta(days=security_event_retention_days)
     idempotency_result = session.execute(
         delete(IdempotencyRecord).where(
-            IdempotencyRecord.created_at < idempotency_cutoff
+            or_(
+                IdempotencyRecord.created_at < idempotency_cutoff,
+                and_(
+                    IdempotencyRecord.scope.startswith("heartbeat:"),
+                    IdempotencyRecord.created_at < heartbeat_cutoff,
+                ),
+            )
         )
     )
     security_result = session.execute(

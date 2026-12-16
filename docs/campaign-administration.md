@@ -240,8 +240,11 @@ canonical fibre interval is `[0, 34158804736)`, representing exactly
 
 Create a seeded, permuted traversal. The server reconstructs each traversal
 range on demand, so this does not materialise the complete schedule in memory or
-the database. Worker allocations within each range are still sized independently
-to the requested 15-minute duration.
+the database. Fast worker allocations within each range use the requested
+15-minute duration. In recovery campaigns, slower executors receive at least
+two billion candidates where that remains within the four-hour adaptive cap,
+reducing durable records without allowing an abandoned assignment to grow
+without bound. Test campaigns always retain their configured duration.
 
 ```sh
 ./deploy/admin.sh campaign-create \
@@ -354,10 +357,13 @@ increase exact coverage only once.
 
 ## Protocol retention
 
-Successful mutation outcomes are retained for seven days by default, covering
-normal delayed retries without making the public API an unbounded database sink.
+Successful durable mutation outcomes are retained for seven days by default,
+covering normal delayed retries without making the public API an unbounded
+database sink. Heartbeat outcomes are retained for 24 hours because they are
+short-lived liveness updates; allocations, completions and candidate reports
+keep the longer window.
 Idempotency conflicts are coalesced by node and operation scope for one hour and
-retained for 90 days by default. All three periods are configurable in the
+retained for 90 days by default. All four periods are configurable in the
 production environment.
 
 The scheduled backup runs `protocol-retention-prune` only after the encrypted
@@ -370,7 +376,8 @@ maintenance explicitly:
 
 After an idempotency outcome expires, a repeated mutation relies on the underlying
 resource operation's idempotent behavior and may return `200` instead of replaying
-its original `201` response.
+its original `201` response. An expired heartbeat retry is evaluated against the
+assignment's current state and may be rejected if that assignment is now terminal.
 
 ## Integrity policy
 

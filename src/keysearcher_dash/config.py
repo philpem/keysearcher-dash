@@ -139,6 +139,16 @@ def load_config(environment: Mapping[str, str] | None = None) -> dict[str, Any]:
         "KEYSEARCHER_MAX_ACTIVE_EXECUTORS_PER_NODE",
         64,
     )
+    minimum_primary_work_candidates = _positive_integer(
+        values,
+        "KEYSEARCHER_MINIMUM_PRIMARY_WORK_CANDIDATES",
+        2_000_000_000,
+    )
+    maximum_adaptive_work_seconds = _positive_integer(
+        values,
+        "KEYSEARCHER_MAXIMUM_ADAPTIVE_WORK_SECONDS",
+        14_400,
+    )
     if maximum_effective_rate > MAX_CANDIDATES_PER_SECOND:
         raise ConfigurationError(
             "KEYSEARCHER_MAX_EFFECTIVE_EXECUTOR_RATE must not exceed the "
@@ -153,6 +163,11 @@ def load_config(environment: Mapping[str, str] | None = None) -> dict[str, Any]:
         raise ConfigurationError(
             "the configured effective executor rate and active-executor limit "
             "would overflow campaign rate accounting"
+        )
+    if minimum_primary_work_candidates > MAX_CANDIDATES_PER_SECOND:
+        raise ConfigurationError(
+            "KEYSEARCHER_MINIMUM_PRIMARY_WORK_CANDIDATES must not exceed the "
+            "complete 56-bit keyspace"
         )
 
     return {
@@ -183,8 +198,15 @@ def load_config(environment: Mapping[str, str] | None = None) -> dict[str, Any]:
         "MAX_EFFECTIVE_EXECUTOR_RATE": maximum_effective_rate,
         "MAX_ACTIVE_EXECUTORS": maximum_active_executors,
         "MAX_ACTIVE_EXECUTORS_PER_NODE": maximum_node_executors,
+        # A recovery-campaign candidate floor reduces durable rows from slow
+        # executors. The time cap bounds cost if a longer assignment is lost.
+        "MINIMUM_PRIMARY_WORK_CANDIDATES": minimum_primary_work_candidates,
+        "MAXIMUM_ADAPTIVE_WORK_SECONDS": maximum_adaptive_work_seconds,
         "IDEMPOTENCY_RETENTION_DAYS": _positive_integer(
             values, "KEYSEARCHER_IDEMPOTENCY_RETENTION_DAYS", 7
+        ),
+        "HEARTBEAT_IDEMPOTENCY_RETENTION_HOURS": _positive_integer(
+            values, "KEYSEARCHER_HEARTBEAT_IDEMPOTENCY_RETENTION_HOURS", 24
         ),
         "SECURITY_EVENT_RETENTION_DAYS": _positive_integer(
             values, "KEYSEARCHER_SECURITY_EVENT_RETENTION_DAYS", 90
