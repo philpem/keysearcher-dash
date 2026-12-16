@@ -41,7 +41,7 @@
     <h2 id="faq-duration" class="h4">How long will the search take?</h2>
     <p>Honestly, we don't know. My {{ reference_gpu_model }} tests {{ format_count(reference_gpu_rate) }} possible passwords per second. At that rate, searching all 2<sup>56</sup> possibilities would take {{ human_duration(complete_keyspace_candidates / reference_gpu_rate) }} with one GPU, {{ human_duration(complete_keyspace_candidates / (reference_gpu_rate * 10)) }} with ten, or {{ human_duration(complete_keyspace_candidates / (reference_gpu_rate * 100)) }} with a hundred.</p>
     <p>Those are worst-case times: the time needed to guarantee that the password has been tested. A brute-force search will take half as long on average if the password is equally likely to be anywhere in the remaining space. We have already tried the obvious choices, including upper- and lower-case words. That does not tell us where the password is in the remaining space, except that it isn't there.</p>
-    <p>More or faster GPUs, or additional FPGAs, will find the password more quickly. The graph projects the measured performance of my RTX 4060 across larger numbers of similar consumer graphics cards; other cards, cooling arrangements and interruptions will change the result.</p>
+    <p>More or faster GPUs, or additional FPGAs, will find the password more quickly. The RTX 4060 line uses my measured performance; the other cards are estimates based on their published CUDA core counts and boost clocks. Cooling arrangements and interruptions will change the result.</p>
     <p>For comparison, the complete search represents about 560,200 RTX 4060-equivalent GPU-hours. At the time of writing, on 16 December 2026, the lowest listed Linux on-demand price for an AWS <code>g6.xlarge</code> instance was $0.8048 per hour. If its GPU matched my RTX 4060's search rate, an <a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-capacity-reservations.html">On-Demand Capacity Reservation</a> at that rate would put the full search at about $451,000. The lowest <a href="https://aws.amazon.com/ec2/spot/pricing/">spot price</a> listed across AWS regions is $0.1022 per hour, which would reduce the equivalent figure to about $57,000, but spot capacity can disappear and its price changes over time.</p>
     <p>Running more instances would shorten the search without greatly changing the total compute cost: a thousand equally fast GPUs would reduce the worst case to about 23 days, capacity permitting. These AWS figures are a scale comparison, not a quotation. A <code>g6.xlarge</code> uses an NVIDIA L4 rather than an RTX 4060, and I have not yet benchmarked this search on one, so the real time and cost would depend on its measured rate.</p>
 
@@ -53,15 +53,21 @@
         <div class="row g-4 align-items-center">
           <div class="col-lg-8">
             <figure class="mb-0" aria-labelledby="duration-chart-caption">
+              <div class="duration-legend mb-2" aria-label="GPU models shown on the chart">
+                <span class="duration-legend-item duration-series-3060 duration-legend-estimated">RTX 3060*</span>
+                <span class="duration-legend-item duration-series-4060">RTX 4060</span>
+                <span class="duration-legend-item duration-series-4090 duration-legend-estimated">RTX 4090*</span>
+                <span class="duration-legend-item duration-series-5090 duration-legend-estimated">RTX 5090*</span>
+              </div>
               <svg class="duration-chart" data-duration-chart viewBox="0 0 720 300" role="img" aria-labelledby="duration-chart-title duration-chart-description">
-                <title id="duration-chart-title">Worst-case search time using RTX 4060 GPUs</title>
-                <desc id="duration-chart-description">An interactive projection comparing one to one hundred RTX 4060-equivalent graphics cards. More GPUs reduce the time in direct proportion.</desc>
+                <title id="duration-chart-title">Worst-case search time using several NVIDIA GPUs</title>
+                <desc id="duration-chart-description">An interactive projection comparing one to one hundred RTX 3060, RTX 4060, RTX 4090 and RTX 5090 graphics cards. More GPUs reduce the time in direct proportion.</desc>
               </svg>
-              <figcaption id="duration-chart-caption" class="small text-secondary mt-2">Hover over or focus a point to inspect it. These projections assume that every card searches at the rate measured on my RTX 4060.</figcaption>
+              <figcaption id="duration-chart-caption" class="small text-secondary mt-2">Hover for more information. *: estimated performance based on RTX4060 measurements.</figcaption>
             </figure>
           </div>
           <div class="col-lg-4">
-            <label class="form-label" for="gpu-count">RTX 4060-equivalent GPUs</label>
+            <label class="form-label" for="gpu-count">Number of GPUs</label>
             <input class="form-range" id="gpu-count" type="range" min="1" max="100" value="10" data-gpu-count>
             <output class="duration-output" for="gpu-count" data-duration-output aria-live="polite">10 RTX 4060s: {{ human_duration(complete_keyspace_candidates / (reference_gpu_rate * 10)) }}</output>
           </div>
