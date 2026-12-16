@@ -86,7 +86,10 @@ def test_worker_scheduling_and_retention_defaults_are_bounded() -> None:
     assert config["MAX_EFFECTIVE_EXECUTOR_RATE"] == 100_000_000_000
     assert config["MAX_ACTIVE_EXECUTORS"] == 4096
     assert config["MAX_ACTIVE_EXECUTORS_PER_NODE"] == 64
+    assert config["MINIMUM_PRIMARY_WORK_CANDIDATES"] == 2_000_000_000
+    assert config["MAXIMUM_ADAPTIVE_WORK_SECONDS"] == 14_400
     assert config["IDEMPOTENCY_RETENTION_DAYS"] == 7
+    assert config["HEARTBEAT_IDEMPOTENCY_RETENTION_HOURS"] == 24
     assert config["SECURITY_EVENT_RETENTION_DAYS"] == 90
     assert config["METRICS_BEARER_TOKEN"] is None
     assert config["TEST_PASSWORD"] is None
@@ -151,6 +154,17 @@ def test_effective_rate_cannot_exceed_protocol_rate_bound() -> None:
         "KEYSEARCHER_MAX_EFFECTIVE_EXECUTOR_RATE": str((1 << 56) + 1),
     }
     with pytest.raises(ConfigurationError, match="complete-keyspace rate bound"):
+        load_config(environment)
+
+
+def test_primary_work_candidate_floor_cannot_exceed_keyspace() -> None:
+    environment = {
+        "KEYSEARCHER_DATABASE_URL": "sqlite+pysqlite:///:memory:",
+        "KEYSEARCHER_SECRET_KEY": "test-secret",
+        "KEYSEARCHER_NODE_CREDENTIAL_PEPPER": "test-pepper",
+        "KEYSEARCHER_MINIMUM_PRIMARY_WORK_CANDIDATES": str((1 << 56) + 1),
+    }
+    with pytest.raises(ConfigurationError, match="complete 56-bit keyspace"):
         load_config(environment)
 
 

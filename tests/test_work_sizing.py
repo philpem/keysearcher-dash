@@ -5,9 +5,33 @@ import pytest
 from keysearcher_dash.work_sizing import (
     MAX_CANDIDATES_PER_SECOND,
     effective_executor_rate,
+    primary_work_candidate_budget,
     rate_from_completion,
     validate_benchmark_rate,
 )
+
+
+def test_primary_work_budget_extends_only_slow_executors() -> None:
+    assert primary_work_candidate_budget(40_000_000, 900, 2_000_000_000, 14_400) == (
+        36_000_000_000
+    )
+    assert primary_work_candidate_budget(560_000, 900, 2_000_000_000, 14_400) == (
+        2_000_000_000
+    )
+
+
+def test_primary_work_budget_caps_extension_without_shortening_campaign() -> None:
+    assert primary_work_candidate_budget(50_000, 900, 2_000_000_000, 14_400) == (
+        720_000_000
+    )
+    assert primary_work_candidate_budget(50_000, 18_000, 2_000_000_000, 14_400) == (
+        900_000_000
+    )
+
+
+def test_primary_work_budget_rejects_invalid_policy() -> None:
+    with pytest.raises(ValueError, match="must be positive"):
+        primary_work_candidate_budget(1, 900, 0, 14_400)
 
 
 def test_effective_rate_caps_policy_without_rejecting_reported_rate() -> None:

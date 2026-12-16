@@ -198,6 +198,12 @@ def request_work(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
                 maximum_active_executors_per_node=current_app.config[
                     "MAX_ACTIVE_EXECUTORS_PER_NODE"
                 ],
+                minimum_primary_work_candidates=current_app.config[
+                    "MINIMUM_PRIMARY_WORK_CANDIDATES"
+                ],
+                maximum_adaptive_work_seconds=current_app.config[
+                    "MAXIMUM_ADAPTIVE_WORK_SECONDS"
+                ],
             ),
         )
         if assignment is None:
