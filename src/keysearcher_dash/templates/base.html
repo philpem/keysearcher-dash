@@ -8,18 +8,19 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
-    <title>{% block title %}CMD05 key search{% endblock %}</title>
+    <title>{% block title %}BSB receiver key recovery{% endblock %}</title>
     <link rel="stylesheet" href="{{ static_asset_url('vendor/bootstrap/bootstrap.min.css') }}">
     <link rel="stylesheet" href="{{ static_asset_url('site.css') }}">
   </head>
   <body>
     <nav class="site-nav border-bottom" aria-label="Primary navigation">
       <div class="container d-flex flex-wrap align-items-center gap-2 gap-sm-3 py-2">
-        <a class="navbar-brand mb-0 me-auto" href="{{ url_for('status.home', test='true' if test_preview else None) }}">CMD05 key search</a>
+        <a class="navbar-brand mb-0 me-auto" href="{{ url_for('status.home', test='true' if test_preview else None) }}">BSB ACM key recovery</a>
         <div class="nav nav-pills flex-nowrap overflow-x-auto">
           <a class="nav-link{% if request.endpoint == 'status.home' %} active{% endif %}" href="{{ url_for('status.home', test='true' if test_preview else None) }}"{% if request.endpoint == 'status.home' %} aria-current="page"{% endif %}>Home</a>
           <a class="nav-link{% if request.endpoint == 'status.join_project' %} active{% endif %}" href="{{ url_for('status.join_project', test='true' if test_preview else None) }}"{% if request.endpoint == 'status.join_project' %} aria-current="page"{% endif %}>Join</a>
           <a class="nav-link{% if request.endpoint == 'status.campaign_stats' %} active{% endif %}" href="{{ url_for('status.campaign_stats', test='true' if test_preview else None) }}"{% if request.endpoint == 'status.campaign_stats' %} aria-current="page"{% endif %}>Stats</a>
+          <a class="nav-link{% if request.endpoint == 'status.frequently_asked_questions' %} active{% endif %}" href="{{ url_for('status.frequently_asked_questions', test='true' if test_preview else None) }}"{% if request.endpoint == 'status.frequently_asked_questions' %} aria-current="page"{% endif %}>FAQ</a>
         </div>
       </div>
     </nav>
@@ -39,8 +40,9 @@
     </main>
 
     <footer class="border-top py-4">
-      <div class="container text-secondary">
-        <p class="mb-0">Candidate evidence remains private until an explicit disclosure decision.</p>
+      <div class="container text-secondary d-flex flex-column flex-sm-row justify-content-between gap-2">
+        <p class="mb-0">Keeping BSB's technology alive, one ACM at a time.</p>
+        <p class="mb-0"><a href="https://www.philpem.me.uk/">A Phil Pemberton project</a></p>
       </div>
     </footer>
     {% block scripts %}{% endblock %}

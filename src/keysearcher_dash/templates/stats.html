@@ -1,13 +1,13 @@
 {% extends base_template|default("base.html") %}
 
-{% block title %}CMD05 search statistics{% endblock %}
+{% block title %}BSB Preservation Project: Vital Statistics{% endblock %}
 
 {% block header %}
 <header class="page-header border-bottom">
   <div class="container py-4 d-flex align-items-end justify-content-between gap-3">
     <div>
-      <p class="eyebrow mb-1">Campaign status</p>
-      <h1 class="h2 mb-0">Search statistics</h1>
+      <p class="eyebrow mb-1">72 quadrillion possibilities, searched together</p>
+      <h1 class="h2 mb-0">Key-search progress</h1>
     </div>
     {% if overview %}
     <span class="campaign-state campaign-state-{{ overview.campaign.state }}">{{ overview.campaign.state }}</span>
@@ -22,26 +22,26 @@
 {% set campaign = overview.campaign %}
 {% set active_search = overview.active_search %}
 <section class="mb-5" aria-labelledby="progress-heading">
-  <h2 id="progress-heading" class="h3 mb-3">Accepted search coverage</h2>
+  <h2 id="progress-heading" class="h3 mb-3">How much has been searched?</h2>
   <div class="card">
     <div class="card-body p-4">
       <div class="d-flex flex-wrap align-items-baseline justify-content-between gap-2 mb-2">
-        <strong class="fs-4 text-accent">{{ "%.2f"|format(overview.progress_percent) }}%</strong>
+        <strong class="fs-4 text-accent">{{ format_percent(overview.progress_percent) }}%</strong>
         <span class="text-secondary">{{ human_count(campaign.validated_candidates) }} of {{ human_count(overview.total_candidates) }} candidates covered</span>
       </div>
-      <progress class="campaign-progress" value="{{ campaign.validated_candidates }}" max="{{ overview.total_candidates }}" aria-label="Accepted campaign coverage">{{ "%.2f"|format(overview.progress_percent) }}%</progress>
-      <p class="text-secondary mt-3 mb-1">Coverage is counted after the server accepts a completed work unit under its integrity checks. Trusted executors are authoritative; contributor results are qualified and sampled for independent audit.</p>
-      <small class="text-secondary">Exact coverage: {{ format_count(campaign.validated_candidates) }} of {{ format_count(overview.total_candidates) }} candidates.</small>
+      <progress class="campaign-progress" value="{{ campaign.validated_candidates }}" max="{{ overview.total_candidates }}" aria-label="Accepted campaign coverage">{{ format_percent(overview.progress_percent) }}%</progress>
+      <small class="d-block text-secondary mt-3">Exact progress: {{ format_count(campaign.validated_candidates) }} of {{ format_count(overview.total_candidates) }} possible inputs.</small>
     </div>
   </div>
 </section>
 
 <section class="mb-5" aria-labelledby="summary-heading">
-  <h2 id="summary-heading" class="h3 mb-3">Campaign summary</h2>
+  <h2 id="summary-heading" class="h3 mb-2">The search right now</h2>
+  <p class="text-secondary mb-3">These rates are only estimates! Real performance can wax and wane.</p>
   <dl class="row g-3 summary-grid">
     <div class="col-md-6">
       <div class="card h-100"><div class="card-body">
-        <dt>Estimated current rate</dt>
+        <dt>Combined rate</dt>
         <dd>
           {% if active_search.estimated_candidates_per_second %}
           <strong>{{ human_rate(active_search.estimated_candidates_per_second) }}</strong>
@@ -72,26 +72,26 @@
     </div>
     <div class="col-md-4">
       <div class="card h-100"><div class="card-body">
-        <dt>Active executors</dt>
-        <dd><strong>{{ active_search.executor_count }}</strong><span>Historical peak: {{ campaign.peak_active_workers }}</span></dd>
+        <dt>Processors searching</dt>
+        <dd><strong>{{ active_search.executor_count }}</strong><span>Most ever: {{ campaign.peak_active_workers }}</span></dd>
       </div></div>
     </div>
     <div class="col-md-4">
       <div class="card h-100"><div class="card-body">
         <dt>Contributing nodes</dt>
-        <dd><strong>{{ contributors|length }}</strong><span>Shown after accepted work only</span></dd>
+        <dd><strong>{{ contributors|length }}</strong></dd>
       </div></div>
     </div>
     <div class="col-md-4">
       <div class="card h-100"><div class="card-body">
         <dt>Candidate status</dt>
         <dd>
-          {% if disclosed_candidates %}
+          {% if candidate_in_review_count %}
+          <strong>{{ candidate_in_review_count }} in review</strong>
+          <span>Verified by the server, awaiting human review.{% if disclosed_candidates %} {{ disclosed_candidates|length }} {{ "candidate is" if disclosed_candidates|length == 1 else "candidates are" }} also disclosed below.{% endif %}</span>
+          {% elif disclosed_candidates %}
           <strong>{{ disclosed_candidates|length }} disclosed</strong>
           <span>Verified candidate details are listed below.</span>
-          {% elif verified_candidate_count %}
-          <strong>Verified candidate found</strong>
-          <span>Details remain private until the planned disclosure.</span>
           {% else %}
           <strong>No verified candidate</strong>
           <span>The search continues.</span>
@@ -104,7 +104,7 @@
   {% if active_search.backend_rates %}
   <div class="card mt-3" aria-labelledby="backend-rates-heading">
     <div class="card-body p-4">
-      <h3 id="backend-rates-heading" class="h5 mb-3">Estimated rate by backend</h3>
+      <h3 id="backend-rates-heading" class="h5 mb-3">Rate by backend</h3>
       <dl class="row g-3 mb-0 backend-rates">
         {% for backend_rate in active_search.backend_rates %}
         <div class="col-sm-6 col-lg-4">
@@ -126,15 +126,15 @@
     <li class="list-inline-item"><code class="candidate-code">{{ candidate }}</code></li>
     {% endfor %}
   </ul>
-  {% if verified_candidate_count > disclosed_candidates|length %}
-  <p>Additional verified candidate details remain private.</p>
+  {% if candidate_in_review_count %}
+  <p>{{ candidate_in_review_count }} additional verified {{ "candidate is" if candidate_in_review_count == 1 else "candidates are" }} in review.</p>
   {% endif %}
 </section>
 {% endif %}
 
 <section aria-labelledby="contributors-heading">
   <h2 id="contributors-heading" class="h3 mb-2">Contributors</h2>
-  <p class="text-secondary">Nodes appear after their work has been accepted. Names and descriptions are optional; otherwise a shortened identifier is shown. A <span class="trusted-node" aria-hidden="true">✓</span> marks a node whose active processors are all trusted by an administrator. Processor models are reported by each worker. Current rates include only processors with live work leases and use the same policy cap as the campaign estimate; MH/s means millions of candidate keys tested per second.</p>
+  <p class="text-secondary">Contributors appear after completing accepted work. A <span class="trusted-node" aria-hidden="true">✓</span> marks a node whose active processors are trusted to verify results.</p>
   {% if contributors %}
   <div class="table-responsive rounded-3 border" tabindex="0" role="region" aria-label="Contributor statistics">
     <table class="table table-dark table-hover align-middle mb-0" data-contributor-table>
@@ -143,9 +143,8 @@
           <th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort-key="node" data-sort-type="text" data-sort-first="ascending">Node</button></th>
           <th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort-key="backends" data-sort-type="text" data-sort-first="ascending">Backends</button></th>
           <th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort-key="rate" data-sort-type="integer" data-sort-first="descending">Current rate</button></th>
-          <th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort-key="assignments" data-sort-type="integer" data-sort-first="descending">Accepted assignments</button></th>
           <th scope="col" aria-sort="descending"><button type="button" class="sort-button" data-sort-key="candidates" data-sort-type="integer" data-sort-first="descending">Candidates tested</button></th>
-          <th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort-key="last-result" data-sort-type="text" data-sort-first="descending">Last accepted result</button></th>
+          <th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort-key="last-result" data-sort-type="text" data-sort-first="descending">Last result</button></th>
         </tr>
       </thead>
       {% for contributor in contributors %}
@@ -153,13 +152,12 @@
              data-sort-node="{{ contributor.display_name|lower }}"
              data-sort-backends="{{ contributor.backend_labels|join(' + ')|lower }}"
              data-sort-rate="{{ contributor.combined_current_rate if contributor.combined_current_rate is not none else -1 }}"
-             data-sort-assignments="{{ contributor.accepted_assignments }}"
              data-sort-candidates="{{ contributor.accepted_candidates }}"
              data-sort-last-result="{{ contributor.last_result_at.isoformat() }}">
         <tr>
           <th scope="row">
             {{ contributor.display_name }}
-            {% if contributor.all_active_processors_trusted %}<span class="trusted-node" title="All active processors are trusted by an administrator"><span aria-hidden="true">✓</span><span class="visually-hidden">All active processors are trusted by an administrator.</span></span>{% endif %}
+            {% if contributor.all_active_processors_trusted %}<span class="trusted-node" title="Active processors are trusted to verify results"><span aria-hidden="true">✓</span><span class="visually-hidden">Active processors are trusted to verify results.</span></span>{% endif %}
             {% if contributor.public_description %}<span class="contributor-description">{{ contributor.public_description }}</span>{% endif %}
           </th>
           <td>{{ contributor.backend_labels|join(" + ") }}</td>
@@ -170,15 +168,14 @@
             <span class="text-secondary">Inactive</span>
             {% endif %}
           </td>
-          <td>{{ format_count(contributor.accepted_assignments) }}</td>
-          <td>{{ format_count(contributor.accepted_candidates) }}</td>
+          <td class="text-nowrap"><span class="exact-count" tabindex="0" title="Exactly {{ format_count(contributor.accepted_candidates) }} candidates tested" aria-label="{{ si_hash_count(contributor.accepted_candidates) }}; exactly {{ format_count(contributor.accepted_candidates) }} candidates tested">{{ si_hash_count(contributor.accepted_candidates) }}</span></td>
           <td><time datetime="{{ contributor.last_result_at.isoformat() }}">{{ contributor.last_result_at.strftime("%Y-%m-%d %H:%M UTC") }}</time></td>
         </tr>
         {% for processor in contributor.processors %}
         <tr class="processor-row">
           <td colspan="2" class="processor-detail"><em>↳ {{ processor.backend_label }} — {{ processor.hardware_model or "Model not reported" }}</em></td>
           <td class="text-nowrap"><em>{% if processor.current_rate is not none %}{{ megahash_rate(processor.current_rate) }}{% else %}<span class="text-secondary">Rate unavailable</span>{% endif %}</em></td>
-          <td colspan="3" class="text-secondary"><em>Per-processor rate</em></td>
+          <td colspan="2" class="text-secondary"><em>Per-processor rate</em></td>
         </tr>
         {% endfor %}
       </tbody>

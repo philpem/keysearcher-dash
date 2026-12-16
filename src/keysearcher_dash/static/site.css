@@ -202,6 +202,90 @@ body {
   margin-bottom: 0;
 }
 
+.faq-list {
+  max-width: 52rem;
+}
+
+.faq-list section + section {
+  padding-top: 1.75rem;
+  margin-top: 1.75rem;
+  border-top: 1px solid var(--site-border);
+}
+
+.faq-list p:last-child {
+  margin-bottom: 0;
+}
+
+.duration-estimator {
+  overflow: hidden;
+}
+
+.duration-chart {
+  display: block;
+  width: 100%;
+  min-height: 16rem;
+  border-radius: var(--bs-border-radius);
+  background: #0b1726;
+}
+
+.duration-grid-line {
+  stroke: var(--site-border);
+  stroke-width: 1;
+}
+
+.duration-axis-label {
+  fill: var(--site-muted);
+  font-size: 14px;
+}
+
+.duration-line {
+  fill: none;
+  stroke: var(--site-accent);
+  stroke-width: 4;
+}
+
+.duration-point {
+  fill: var(--site-surface-raised);
+  stroke: var(--site-accent-strong);
+  stroke-width: 3;
+  cursor: pointer;
+}
+
+.duration-point:focus,
+.duration-point:hover,
+.duration-point-selected {
+  fill: var(--site-accent-strong);
+  stroke: var(--site-text);
+  outline: none;
+}
+
+.duration-output {
+  display: block;
+  min-height: 4.5rem;
+  margin-top: 0.75rem;
+  color: var(--site-accent-strong);
+  font-size: 1.45rem;
+  font-weight: 700;
+}
+
+.duration-examples {
+  padding-top: 1rem;
+  border-top: 1px solid var(--site-border);
+}
+
+.duration-examples dt {
+  color: var(--site-muted);
+  font-size: 0.78rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.duration-examples dd {
+  margin-bottom: 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
 .command-block,
 .candidate-code {
   border: 1px solid var(--site-border);
@@ -276,6 +360,12 @@ th[aria-sort="descending"] .sort-button::after {
   font-size: 0.78rem;
   line-height: 1;
   vertical-align: text-bottom;
+}
+
+.exact-count {
+  cursor: help;
+  text-decoration: underline dotted;
+  text-underline-offset: 0.2em;
 }
 
 .contributor-description {

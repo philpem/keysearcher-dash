@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+
+{% block title %}BSB Preservation Project: FAQ{% endblock %}
+
+{% block header %}
+<header class="page-header border-bottom">
+  <div class="container py-4">
+    <p class="eyebrow mb-1">The project explained</p>
+    <h1 class="h2 mb-0">Frequently asked questions</h1>
+  </div>
+</header>
+{% endblock %}
+
+{% block content %}
+<div class="faq-list">
+  <section aria-labelledby="faq-goal">
+    <h2 id="faq-goal" class="h4">What are you trying to recover?</h2>
+    <p>We are searching for the password used to provision the Access Control Module in BSB receivers. This would allow us to reset ACMs, load our own encryption keys and enable features implemented by the system, such as pay-per-view, which BSB never used commercially.</p>
+  </section>
+
+  <section aria-labelledby="faq-history">
+    <h2 id="faq-history" class="h4">When did BSB operate?</h2>
+    <p>BSB's five channels launched on cable on 25 March 1990 and direct-to-home satellite reception followed on 29 April. BSB did not simply go bankrupt: after heavy losses it merged with rival Sky Television on 2 November 1990. Its life as an independent service therefore lasted only a few months, although some broadcasts using its satellite system continued under BSkyB.</p>
+  </section>
+
+  <section aria-labelledby="faq-battery">
+    <h2 id="faq-battery" class="h4">Why do the receivers need restoring?</h2>
+    <p>The ACM keeps its unit serial number and four receiver-specific seed keys in battery-backed RAM: memory which retains its contents only while a small battery supplies it with power. These batteries are now decades old. If one fails, that receiver's identity and seed keys are lost.</p>
+  </section>
+
+  <section aria-labelledby="faq-acm">
+    <h2 id="faq-acm" class="h4">What is an ACM?</h2>
+    <p>The Access Control Module is the receiver's removable Eurocypher conditional-access unit. It processes authorisation messages and supplies the keys needed to descramble programmes. It is the BSB equivalent of the security hardware later pay-TV systems placed on a viewing card.</p>
+  </section>
+
+  <section aria-labelledby="faq-search">
+    <h2 id="faq-search" class="h4">Why does the password need a distributed search?</h2>
+    <p>The seven-byte password protects the ACM's CMD05 provisioning command. The ACM checks a candidate password <var>P</var> with the known Eurocypher encryption algorithm: <code>Decrypt(data=P || 0x00, key=P) == Constant</code>, where <code>||</code> means that the zero byte is appended to the password. We know how to test a candidate, but there is no known shortcut for finding the value which produces the required constant. The complete input space contains 2<sup>56</sup>—about 72 quadrillion—possibilities.</p>
+  </section>
+
+  <section aria-labelledby="faq-duration">
+    <h2 id="faq-duration" class="h4">How long will the search take?</h2>
+    <p>Honestly, we don't know. My {{ reference_gpu_model }} tests {{ format_count(reference_gpu_rate) }} possible passwords per second. At that rate, searching all 2<sup>56</sup> possibilities would take {{ human_duration(complete_keyspace_candidates / reference_gpu_rate) }} with one GPU, {{ human_duration(complete_keyspace_candidates / (reference_gpu_rate * 10)) }} with ten, or {{ human_duration(complete_keyspace_candidates / (reference_gpu_rate * 100)) }} with a hundred.</p>
+    <p>Those are worst-case times: the time needed to guarantee that the password has been tested. A brute-force search will take half as long on average if the password is equally likely to be anywhere in the remaining space. We have already tried the obvious choices, including upper- and lower-case words. That does not tell us where the password is in the remaining space, except that it isn't there.</p>
+    <p>More or faster GPUs, or additional FPGAs, will find the password more quickly. The graph projects the measured performance of my RTX 4060 across larger numbers of similar consumer graphics cards; other cards, cooling arrangements and interruptions will change the result.</p>
+    <p>For comparison, the complete search represents about 560,200 RTX 4060-equivalent GPU-hours. At the time of writing, on 16 December 2026, an AWS <code>g6.xlarge</code> instance costs $0.8048 per hour on demand. If its GPU matched my RTX 4060's search rate, an <a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-capacity-reservations.html">On-Demand Capacity Reservation</a> would put the full search at about $451,000. The lowest <a href="https://aws.amazon.com/ec2/spot/pricing/">spot price</a> listed across AWS regions is $0.1022 per hour, which would reduce the equivalent figure to about $57,000, but spot capacity can disappear and its price changes over time.</p>
+    <p>Running more instances would shorten the search without greatly changing the total compute cost: a thousand equally fast GPUs would reduce the worst case to about 23 days, capacity permitting. These AWS figures are a scale comparison, not a quotation. A <code>g6.xlarge</code> uses an NVIDIA L4 rather than an RTX 4060, and I have not yet benchmarked this search on one, so the real time and cost would depend on its measured rate.</p>
+
+    <div class="card duration-estimator"
+         data-duration-estimator
+         data-candidate-count="{{ complete_keyspace_candidates }}"
+         data-reference-rate="{{ reference_gpu_rate }}">
+      <div class="card-body p-4">
+        <div class="row g-4 align-items-center">
+          <div class="col-lg-8">
+            <figure class="mb-0" aria-labelledby="duration-chart-caption">
+              <svg class="duration-chart" data-duration-chart viewBox="0 0 720 300" role="img" aria-labelledby="duration-chart-title duration-chart-description">
+                <title id="duration-chart-title">Worst-case search time using RTX 4060 GPUs</title>
+                <desc id="duration-chart-description">An interactive projection comparing one to one hundred RTX 4060-equivalent graphics cards. More GPUs reduce the time in direct proportion.</desc>
+              </svg>
+              <figcaption id="duration-chart-caption" class="small text-secondary mt-2">Hover over or focus a point to inspect it. These projections assume that every card searches at the rate measured on my RTX 4060.</figcaption>
+            </figure>
+          </div>
+          <div class="col-lg-4">
+            <label class="form-label" for="gpu-count">RTX 4060-equivalent GPUs</label>
+            <input class="form-range" id="gpu-count" type="range" min="1" max="100" value="10" data-gpu-count>
+            <output class="duration-output" for="gpu-count" data-duration-output aria-live="polite">10 RTX 4060s: {{ human_duration(complete_keyspace_candidates / (reference_gpu_rate * 10)) }}</output>
+          </div>
+        </div>
+
+        <dl class="row g-3 duration-examples mb-0 mt-1">
+          <div class="col-sm-4">
+            <dt>1 RTX 4060</dt>
+            <dd>{{ human_duration(complete_keyspace_candidates / reference_gpu_rate) }}</dd>
+          </div>
+          <div class="col-sm-4">
+            <dt>10 RTX 4060s</dt>
+            <dd>{{ human_duration(complete_keyspace_candidates / (reference_gpu_rate * 10)) }}</dd>
+          </div>
+          <div class="col-sm-4">
+            <dt>100 RTX 4060s</dt>
+            <dd>{{ human_duration(complete_keyspace_candidates / (reference_gpu_rate * 100)) }}</dd>
+          </div>
+        </dl>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="faq-key-ladder">
+    <h2 id="faq-key-ladder" class="h4">How did BSB's encryption keys work?</h2>
+    <p>Each receiver had four unique seed keys. BSB used these to load a category key, which decrypted a programme key. This ladder ended in a rapidly changing key which controlled access to the programme being broadcast.</p>
+  </section>
+
+  <section aria-labelledby="faq-original-keys">
+    <h2 id="faq-original-keys" class="h4">Could you recover a receiver's original seed keys instead?</h2>
+    <p>A comment in released source code claims that power analysis was used to recover the four seed keys from one receiver, but no method or supporting evidence has been published. The claim remains unverified and unproven, and power analysis would not be practical for most receiver owners. Those seed keys would not provide the provisioning password needed to reset an ACM or enable unused features such as pay-per-view.</p>
+  </section>
+
+  <section aria-labelledby="faq-purpose">
+    <h2 id="faq-purpose" class="h4">What will the recovered password make possible?</h2>
+    <p>We already know how to address an ACM, erase it and send commands to load new encryption keys. The missing password prevents the ACM from accepting those provisioning commands. Once it is recovered, an ACM could be reprogrammed either through a direct connection to an Arduino or through its receiver using HackTV and a software-defined radio.</p>
+  </section>
+
+  <section aria-labelledby="faq-piracy">
+    <h2 id="faq-piracy" class="h4">Is this intended to receive paid television without permission?</h2>
+    <p>No. BSB ceased to exist as an independent service in November 1990, and its original satellite transmissions ended decades ago. This is a hardware-preservation and interoperability project. Demonstrations use locally generated HackTV signals and content we are licensed to use.</p>
+  </section>
+
+  <section aria-labelledby="faq-trust">
+    <h2 id="faq-trust" class="h4">How can distributed results be trusted?</h2>
+    <p>Workers receive known-answer checks before campaign work. The server verifies reported candidates independently, audits selected ranges on different hardware and uses project-controlled workers to resolve disagreements. A volunteer worker never decides by itself that the search is complete.</p>
+  </section>
+
+  <section aria-labelledby="faq-source">
+    <h2 id="faq-source" class="h4">Can I inspect the worker before running it?</h2>
+    <p>Yes. I've released the <a href="https://github.com/philpem/keysearcher">worker</a> and <a href="https://github.com/philpem/keysearcher-dash">server</a> as open-source software under GPLv3+. All of the source code is available on GitHub, where you can read through it or build the worker yourself. <a href="https://github.com/philpem/keysearcher/releases">Published releases</a> also include SHA-256 checksums so you can check your download.</p>
+    <p>The worker asks the server for ranges of possible passwords, tests them using the CPU, GPU or FPGA hardware you enable, saves its progress in the state directory you choose, and sends its results back to the server.</p>
+  </section>
+
+  <section aria-labelledby="faq-help">
+    <h2 id="faq-help" class="h4">How can I help?</h2>
+    <p>Visit the <a href="{{ url_for('status.join_project', test='true' if test_preview else None) }}">Join page</a> to run the worker on Linux. Supported GPUs make the largest contribution, but spare x86-64 CPU time is useful too.</p>
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ static_asset_url('duration.js') }}" defer></script>
+{% endblock %}
