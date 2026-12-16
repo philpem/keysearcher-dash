@@ -40,6 +40,7 @@ from keysearcher_dash.models import (
     Node,
     WorkUnit,
 )
+from keysearcher_dash.reference import CANONICAL_GROUP_COUNT, reference_verifier
 from keysearcher_dash.telemetry import (
     ActiveExecutor,
     CampaignOverview,
@@ -53,11 +54,18 @@ status_blueprint = Blueprint("status", __name__)
 
 _TEST_PREVIEW_ENDPOINTS = {
     "status.home",
+    "status.frequently_asked_questions",
     "status.join_project",
     "status.campaign_stats",
     "status.campaign_stats_live",
 }
 _TEST_PREVIEW_SESSION_KEY = "test_preview_authorization"
+
+# A production RTX 4060 completed the full worker qualification path at this
+# measured rate. The public estimator uses one concrete, reproducible reference
+# rather than implying that every GPU has the same performance.
+_REFERENCE_GPU_MODEL = "NVIDIA GeForce RTX 4060"
+_REFERENCE_GPU_RATE = 35_730_092
 
 
 @dataclass(frozen=True)
@@ -79,7 +87,6 @@ class ContributorStatus:
     backend_labels: tuple[str, ...]
     processors: tuple[ProcessorStatus, ...]
     combined_current_rate: int | None
-    accepted_assignments: int
     accepted_candidates: int
     last_result_at: dt.datetime
 
@@ -97,7 +104,6 @@ class _ContributorAggregate:
     )
     effective_rate: int = 0
     has_effective_rate: bool = False
-    accepted_assignments: int = 0
     accepted_candidates: int = 0
     last_result_at: dt.datetime | None = None
 
@@ -112,13 +118,11 @@ class _ContributorAggregate:
     def add_contribution(
         self,
         *,
-        assignment_count: int,
         candidate_count: int,
         completed_at: dt.datetime,
     ) -> None:
         """Add accepted campaign totals from one executor."""
 
-        self.accepted_assignments += assignment_count
         self.accepted_candidates += candidate_count
         if self.last_result_at is None or completed_at > self.last_result_at:
             self.last_result_at = completed_at
@@ -263,7 +267,6 @@ def _contributors(
             Node.public_description,
             Node.administrator_name_override,
             Executor.backend_kind,
-            func.count(CompletionResult.id),
             func.sum(CompletionResult.candidates_tested),
             func.max(Assignment.completed_at),
         )
@@ -292,7 +295,6 @@ def _contributors(
             public_description,
             administrator_name_override,
             backend_kind,
-            assignment_count,
             candidate_count,
             completed_at,
         ) = row
@@ -306,7 +308,6 @@ def _contributors(
             ),
         )
         aggregate.add_contribution(
-            assignment_count=assignment_count,
             candidate_count=candidate_count,
             completed_at=completed_at,
         )
@@ -368,7 +369,6 @@ def _contributors(
                 combined_current_rate=(
                     aggregate.effective_rate if aggregate.has_effective_rate else None
                 ),
-                accepted_assignments=aggregate.accepted_assignments,
                 accepted_candidates=aggregate.accepted_candidates,
                 last_result_at=aggregate.last_result_at,
             )
@@ -399,6 +399,48 @@ def _human_count(value: int) -> str:
     return _format_count(value)
 
 
+def _format_percent(value: float) -> str:
+    """Show useful early-campaign precision without cluttering mature progress."""
+
+    if value == 0:
+        return "0.00"
+    if value < 0.00000001:
+        return "<0.00000001"
+    if value >= 1:
+        precision = 2
+    elif value >= 0.01:
+        precision = 4
+    elif value >= 0.0001:
+        precision = 6
+    else:
+        precision = 8
+    return f"{value:.{precision}f}"
+
+
+def _si_hash_count(value: int) -> str:
+    """Format a candidate total with an SI hash unit for compact table display."""
+
+    units = (
+        (1_000_000_000_000_000_000, "EH"),
+        (1_000_000_000_000_000, "PH"),
+        (1_000_000_000_000, "TH"),
+        (1_000_000_000, "GH"),
+        (1_000_000, "MH"),
+        (1_000, "kH"),
+    )
+    for scale, suffix in units:
+        if value >= scale:
+            scaled = value / scale
+            if scaled >= 100:
+                precision = 0
+            elif scaled >= 10:
+                precision = 1
+            else:
+                precision = 2
+            return f"{scaled:.{precision}f} {suffix}"
+    return f"{value} H"
+
+
 def _human_rate(candidates_per_second: int) -> str:
     """Return a compact decimal rate while the template retains the exact value."""
 
@@ -419,6 +461,24 @@ def _human_rate(candidates_per_second: int) -> str:
                 precision = 2
             return f"{scaled_rate:.{precision}f} {label} candidates/s"
     return f"{candidates_per_second:,} candidates/s"
+
+
+def _human_duration(seconds: float) -> str:
+    """Format an estimated search duration using an appropriate calendar unit."""
+
+    days = seconds / (24 * 60 * 60)
+    if days >= 365.25:
+        years = days / 365.25
+        precision = 1 if years >= 10 else 2
+        return f"{years:.{precision}f} years"
+    if days >= 1:
+        precision = 0 if days >= 10 else 1
+        return f"{days:.{precision}f} days"
+
+    hours = seconds / (60 * 60)
+    if hours >= 1:
+        return f"{hours:.1f} hours"
+    return f"{seconds / 60:.1f} minutes"
 
 
 def _megahash_rate(candidates_per_second: int) -> str:
@@ -446,9 +506,14 @@ def _page_context(
     return {
         "overview": overview,
         "format_count": _format_count,
+        "format_percent": _format_percent,
         "human_count": _human_count,
+        "human_duration": _human_duration,
         "human_rate": _human_rate,
         "megahash_rate": _megahash_rate,
+        "si_hash_count": _si_hash_count,
+        "reference_gpu_model": _REFERENCE_GPU_MODEL,
+        "reference_gpu_rate": _REFERENCE_GPU_RATE,
         "test_preview": test_preview,
     }
 
@@ -489,6 +554,7 @@ def _stats_context(
         for candidate_key, disclosed_at in verified_candidates
         if disclosed_at is not None
     ]
+    candidate_in_review_count = len(verified_candidates) - len(disclosed_candidates)
     contributors = _contributors(
         campaign.id,
         overview.active_executors,
@@ -496,7 +562,7 @@ def _stats_context(
     )
     return {
         **_page_context(overview, test_preview=test_preview),
-        "verified_candidate_count": len(verified_candidates),
+        "candidate_in_review_count": candidate_in_review_count,
         "disclosed_candidates": disclosed_candidates,
         "contributors": contributors,
     }
@@ -509,6 +575,22 @@ def home() -> ResponseReturnValue:
     campaign, preview = _page_campaign()
     overview = _campaign_overview(campaign) if campaign is not None else None
     return render_template("home.html", **_page_context(overview, test_preview=preview))
+
+
+@status_blueprint.get("/faq")
+def frequently_asked_questions() -> ResponseReturnValue:
+    """Explain the restoration goal and recovered conditional-access system."""
+
+    campaign, preview = _page_campaign()
+    overview = _campaign_overview(campaign) if campaign is not None else None
+    complete_keyspace_candidates = reference_verifier.candidate_count(
+        0, CANONICAL_GROUP_COUNT
+    )
+    return render_template(
+        "faq.html",
+        **_page_context(overview, test_preview=preview),
+        complete_keyspace_candidates=complete_keyspace_candidates,
+    )
 
 
 @status_blueprint.get("/join")

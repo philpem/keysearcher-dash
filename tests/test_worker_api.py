@@ -481,9 +481,9 @@ def test_trusted_cpu_vertical_slice_and_candidate_privacy(postgres_app) -> None:
         assert campaign_record is not None
         assert campaign_record.peak_search_rate == 100
     working_page = client.get("/stats")
-    _assert_dashboard_summary(working_page, "Active executors", 1)
+    _assert_dashboard_summary(working_page, "Processors searching", 1)
     _assert_dashboard_summary(working_page, "Contributing nodes", 0)
-    assert b"Historical peak: 1" in working_page.data
+    assert b"Most ever: 1" in working_page.data
     assert node_id[:8].encode() not in working_page.data
 
     candidate = client.post(
@@ -521,12 +521,12 @@ def test_trusted_cpu_vertical_slice_and_candidate_privacy(postgres_app) -> None:
 
     page = client.get("/stats")
     _assert_dashboard_summary(page, "Contributing nodes", 1)
-    _assert_dashboard_summary(page, "Active executors", 0)
-    assert b"Historical peak: 1" in page.data
+    _assert_dashboard_summary(page, "Processors searching", 0)
+    assert b"Most ever: 1" in page.data
     redacted_node = f"{node_id[:8]}…{node_id[-4:]}".encode()
     assert redacted_node in page.data
     assert str(assignment["candidate_count"]).encode() in page.data
-    assert b"Details remain private until the planned disclosure" in page.data
+    assert b"Verified by the server, awaiting human review" in page.data
     assert KNOWN_CANDIDATE.encode() not in page.data
 
     candidate_listing = runner.invoke(
@@ -545,7 +545,7 @@ def test_trusted_cpu_vertical_slice_and_candidate_privacy(postgres_app) -> None:
     assert completion_decision.exit_code == 0, completion_decision.output
     completed_page = client.get("/stats")
     assert b'state-completed">completed' in completed_page.data
-    assert b"Details remain private until the planned disclosure" in completed_page.data
+    assert b"Verified by the server, awaiting human review" in completed_page.data
     assert KNOWN_CANDIDATE.encode() not in completed_page.data
 
     repeated_decision = runner.invoke(
@@ -701,9 +701,9 @@ def test_concurrent_work_requests_allocate_disjoint_intervals(postgres_app) -> N
         assert campaign.peak_active_workers == 2
     with postgres_app.test_client() as client:
         page = client.get("/stats")
-        _assert_dashboard_summary(page, "Active executors", 2)
+        _assert_dashboard_summary(page, "Processors searching", 2)
         _assert_dashboard_summary(page, "Contributing nodes", 0)
-        assert b"Historical peak: 2" in page.data
+        assert b"Most ever: 2" in page.data
     repeated = _request_one_work(postgres_app, first_identity)
     assert repeated.status_code == 201
     assert (

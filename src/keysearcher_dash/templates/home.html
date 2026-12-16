@@ -1,14 +1,14 @@
 {% extends "base.html" %}
 
-{% block title %}CMD05 distributed key search{% endblock %}
+{% block title %}BSB Preservation Project: Home{% endblock %}
 
 {% block header %}
 <header class="site-hero border-bottom">
   <div class="container py-3 py-sm-4">
     <div class="d-flex flex-row flex-wrap align-items-end justify-content-between gap-3 mb-3 mb-sm-4">
       <div>
-        <p class="eyebrow mb-1">Distributed key recovery</p>
-        <h1 class="display-5 fw-semibold mb-0">CMD05 distributed key search</h1>
+        <p class="eyebrow mb-1">Hardware preservation through distributed computing</p>
+        <h1 class="display-5 fw-semibold mb-0">Help keep BSB receivers alive</h1>
       </div>
       {% if overview %}
       <span class="campaign-state campaign-state-{{ overview.campaign.state }}">{{ overview.campaign.state }}</span>
@@ -18,20 +18,20 @@
     <dl class="row g-2 g-sm-3 headline-stats mb-0">
       <div class="col-4">
         <div class="headline-stat h-100">
-          <dt>Percent complete</dt>
-          <dd>{% if overview %}{{ "%.2f"|format(overview.progress_percent) }}%{% else %}—{% endif %}</dd>
+          <dt>Search complete</dt>
+          <dd>{% if overview %}{{ format_percent(overview.progress_percent) }}%{% else %}—{% endif %}</dd>
         </div>
       </div>
       <div class="col-4">
         <div class="headline-stat h-100">
-          <dt>Current rate</dt>
+          <dt>Searching now</dt>
           <dd>
             {% if overview and overview.active_search.estimated_candidates_per_second %}
             {{ human_rate(overview.active_search.estimated_candidates_per_second) }}
             {% elif overview and overview.active_search.executor_count %}
-            Unavailable
+            Rate unavailable
             {% elif overview %}
-            0 candidates/s
+            Not currently
             {% else %}
             —
             {% endif %}
@@ -40,7 +40,7 @@
       </div>
       <div class="col-4">
         <div class="headline-stat h-100">
-          <dt>Peak rate</dt>
+          <dt>Fastest recorded</dt>
           <dd>
             {% if overview and overview.campaign.peak_search_rate %}
             {{ human_rate(overview.campaign.peak_search_rate) }}
@@ -57,49 +57,58 @@
 
 {% block content %}
 <section class="mb-5" aria-labelledby="project-heading">
-  <p class="eyebrow mb-2">The project</p>
-  <h2 id="project-heading" class="mb-3">Searching a recovered cryptographic keyspace</h2>
-  <p class="fs-5 text-secondary">CMD05 is the one-way password-check transformation recovered through the hacktv conditional-access research effort. This project is searching its keyspace for a key that produces the target result.</p>
-  <p>The server divides the keyspace into non-overlapping ranges and assigns them to participating computers. Each accepted result extends the verified search coverage. The server checks every reported candidate key independently before disclosure.</p>
+  <p class="eyebrow mb-2">Why this matters</p>
+  <h2 id="project-heading" class="mb-3">A 3V battery is all that stands between history and a blue screen</h2>
+  <p class="fs-5 text-secondary">In March 1990, British Satellite Broadcasting brought the UK five more channels, the Squarial, D-MAC, and the best picture quality British satellite viewers would see until HDTV. That November it was gone, merged with Sky, and most of its channels closed. It was late, over-engineered, but left its mark forever on British television history.</p>
+  <p>HackTV can generate D-MAC signals BSB receivers can receive and display—but these receivers are at risk. The encryption keys in the Access Control Module were lost forever when BSB closed down, and they can't be reset or reprogrammed with ones we know without a 7-byte programming password. The battery protecting these secrets also won't last forever: when it dies, the receiver's keys and identity disappear.</p>
 </section>
 
 <section class="mb-5" aria-labelledby="method-heading">
-  <p class="eyebrow mb-2">How it works</p>
-  <h2 id="method-heading" class="mb-4">One search, many kinds of hardware</h2>
+  <p class="eyebrow mb-2">The recovery problem</p>
+  <h2 id="method-heading" class="mb-3">We know how to restore a receiver. We need the password.</h2>
+  <p class="mb-4">The ACM can be given a new unit identity and fresh authorisation keys, but its provisioning command (CMD05) is protected with a 7-byte password. The ACM checks that password with the Eurocypher encryption algorithm, using the password as both the input and the key and comparing the result with a fixed value. The secure memory is inside an ASIC chip, protected by a tiny 2K program running on a 6502 processor. We need to find the password which produces the right result.</p>
   <div class="row g-4">
     <div class="col-md-4">
       <article class="card h-100">
         <div class="card-body">
-          <h3 class="h5 card-title">Divide</h3>
-          <p class="card-text text-secondary">The server allocates exact ranges and retains durable progress, so interrupted workers can resume safely.</p>
+          <h3 class="h5 card-title">Recover</h3>
+          <p class="card-text text-secondary">The Eurocypher password check has been reconstructed and independently tested on several kinds of hardware.</p>
         </div>
       </article>
     </div>
     <div class="col-md-4">
       <article class="card h-100">
         <div class="card-body">
-          <h3 class="h5 card-title">Compute</h3>
-          <p class="card-text text-secondary">Workers can use ordinary x86-64 CPUs, supported NVIDIA GPUs, or qualified FPGA hardware.</p>
+          <h3 class="h5 card-title">Search together</h3>
+          <p class="card-text text-secondary">The server divides the 56-bit search space into exact ranges for CPUs, GPUs and qualified FPGA hardware around the world.</p>
         </div>
       </article>
     </div>
     <div class="col-md-4">
       <article class="card h-100">
         <div class="card-body">
-          <h3 class="h5 card-title">Validate</h3>
-          <p class="card-text text-secondary">The server gives workers test ranges with known results, repeats selected ranges on other hardware, and uses project-controlled workers to resolve disagreements.</p>
+          <h3 class="h5 card-title">Bring it back</h3>
+          <p class="card-text text-secondary">With a recovered password we can restore receiver identities, load known keys and demonstrate BSB's subscription and pay-TV features using HackTV and our own content.</p>
         </div>
       </article>
     </div>
   </div>
 </section>
 
+<section class="mb-5" aria-labelledby="nostalgia-heading">
+  <p class="eyebrow mb-2">The end result</p>
+  <h2 id="nostalgia-heading" class="mb-3">An obscure corner of 1990, working again</h2>
+  <p>HackTV lets us explore and show how its authorisation, subscription and pay-per-view features worked: on repaired receivers, with signals we generate on our own PCs.</p>
+  <p class="mb-0"><a href="{{ url_for('status.frequently_asked_questions', test='true' if test_preview else None) }}">Read the FAQ</a> for more about the hardware, the search and what the recovered password can do.</p>
+</section>
+
 <section class="callout rounded-3 p-4 p-lg-5" aria-labelledby="participate-heading">
   <div class="row align-items-center g-3">
     <div class="col-lg">
       <p class="eyebrow mb-2">Contribute</p>
-      <h2 id="participate-heading" class="mb-2">Put spare compute time to work</h2>
-      <p class="text-secondary mb-0">The worker keeps a durable local identity and can run at idle priority alongside normal desktop workloads.</p>
+      <h2 id="participate-heading" class="mb-2">Lend your hardware to a piece of television history</h2>
+      <p class="text-secondary mb-0">The worker can use a supported GPU or spare CPU time, keeps its progress across restarts and can run at idle priority alongside normal desktop workloads.</p>
+      <p class="small text-secondary mt-3 mb-0">The <a href="https://github.com/philpem/keysearcher">worker</a> and <a href="https://github.com/philpem/keysearcher-dash">server</a> are open-source software, released under GPLv3+.</p>
     </div>
     <div class="col-lg-auto">
       <a class="btn btn-accent btn-lg" href="{{ url_for('status.join_project', test='true' if test_preview else None) }}">Join the search</a>

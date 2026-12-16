@@ -21,10 +21,13 @@ from keysearcher_dash.models import (
 )
 from keysearcher_dash.reference import reference_verifier
 from keysearcher_dash.status import (
+    _format_percent,
     _human_count,
+    _human_duration,
     _human_rate,
     _megahash_rate,
     _redacted_node_id,
+    _si_hash_count,
 )
 
 NOW = dt.datetime(2026, 12, 14, 12, tzinfo=dt.UTC)
@@ -160,10 +163,22 @@ def test_public_node_id_discloses_only_stable_prefix_and_suffix() -> None:
 
 def test_public_number_formatters_are_compact_but_do_not_own_exact_display() -> None:
     assert _human_count(72_057_594_037_927_936) == "72.1 quadrillion"
+    assert _format_percent(0) == "0.00"
+    assert _format_percent(0.000000001) == "<0.00000001"
+    assert _format_percent(26.0237) == "26.02"
+    assert _format_percent(0.012345) == "0.0123"
+    assert _format_percent(0.00000168) == "0.00000168"
+    assert _human_duration(2_017_000_000) == "63.9 years"
+    assert _human_duration(201_700_000) == "6.39 years"
+    assert _human_duration(129_600) == "1.5 days"
     assert _human_rate(875) == "875 candidates/s"
     assert _human_rate(850_000) == "850 thousand candidates/s"
     assert _human_rate(35_730_092) == "35.7 million candidates/s"
     assert _megahash_rate(35_730_092) == "35.73 MH/s"
+    assert _si_hash_count(875) == "875 H"
+    assert _si_hash_count(1_210) == "1.21 kH"
+    assert _si_hash_count(12_100_000) == "12.1 MH"
+    assert _si_hash_count(1_210_000_000) == "1.21 GH"
 
 
 def test_no_campaign_and_empty_campaign_are_complete_pages(
@@ -171,7 +186,10 @@ def test_no_campaign_and_empty_campaign_are_complete_pages(
 ) -> None:
     home = status_client.get("/")
     assert home.status_code == 200
-    assert "Searching a recovered cryptographic keyspace" in home.text
+    assert "Help keep BSB receivers alive" in home.text
+    assert "A 3V battery is all that stands between history" in home.text
+    assert "HackTV can generate D-MAC signals" in home.text
+    assert "Eurocypher password check" in home.text
     assert "A public, privacy-conscious view" not in home.text
     assert "style-src 'self'" in home.headers["Content-Security-Policy"]
     assert "script-src 'self'" in home.headers["Content-Security-Policy"]
@@ -205,10 +223,46 @@ def test_no_campaign_and_empty_campaign_are_complete_pages(
     join = status_client.get("/join")
     assert 'install -d -m 700 "$HOME/.local/state/keysearcher/node"' in join.text
     assert "mkdir -m 700" not in join.text
+    assert "repair BSB receivers" in join.text
+    assert "recovered Eurocypher check" in join.text
+    assert "recovered CMD05 algorithm" not in join.text
+
+    faq = status_client.get("/faq")
+    assert faq.status_code == 200
+    assert "Why do the receivers need restoring?" in faq.text
+    assert "direct-to-home satellite reception followed on 29 April" in faq.text
+    assert "CMD05 provisioning command" in faq.text
+    assert "Decrypt(data=P || 0x00, key=P) == Constant" in faq.text
+    assert "about 72 quadrillion" in faq.text
+    assert "How long will the search take?" in faq.text
+    assert "My NVIDIA GeForce RTX 4060" in faq.text
+    assert "except that it isn't there" in faq.text
+    assert 'data-candidate-count="72057594037927936"' in faq.text
+    assert 'data-reference-rate="35730092"' in faq.text
+    assert "1 RTX 4060" in faq.text
+    assert "63.9 years" in faq.text
+    assert "6.39 years" in faq.text
+    assert "233 days" in faq.text
+    assert "560,200 RTX 4060-equivalent GPU-hours" in faq.text
+    assert "about $451,000" in faq.text
+    assert "about $57,000" in faq.text
+    assert "a thousand equally fast GPUs" in faq.text
+    assert "scale comparison, not a quotation" in faq.text
+    assert "I have not yet benchmarked this search" in faq.text
+    assert "claim remains unverified and unproven" in faq.text
+    assert "direct connection to an Arduino" in faq.text
+    assert "transformation called CMD05" not in faq.text
+    assert 'aria-current="page"' in faq.text
+    duration_script = status_client.get("/static/duration.js")
+    assert duration_script.status_code == 200
+    duration_script_version = hashlib.sha256(duration_script.data).hexdigest()[:16]
+    assert f'src="/static/duration.js?v={duration_script_version}"' in faq.text
 
     no_campaign = status_client.get("/stats")
     assert no_campaign.status_code == 200
     assert "No campaign configured" in no_campaign.text
+    assert "GPU count and worst-case search time" not in no_campaign.text
+    assert "duration.js" not in no_campaign.text
     stats_script = status_client.get("/static/stats.js")
     assert stats_script.status_code == 200
     stats_script_version = hashlib.sha256(stats_script.data).hexdigest()[:16]
@@ -292,6 +346,7 @@ def test_test_preview_requires_body_password_then_uses_revocable_session(
     assert "0 of" in preview.text
     assert "No campaign configured" not in preview.text
     assert 'href="/?test=true"' in preview.text
+    assert 'href="/faq?test=true"' in preview.text
     live_preview = status_client.get("/api/stats?test=true")
     assert live_preview.status_code == 200
     assert 'id="live-stats"' in live_preview.text
@@ -389,12 +444,14 @@ def test_current_rate_uses_each_benchmarked_active_executor_once(
     assert "1.20 thousand candidates/s" in response.text
     assert "2,000,000 exact" in response.text
     assert "5.00 million candidates/s" in response.text
+    assert "GPU count and worst-case search time" not in response.text
+    assert "data-duration-estimator" not in response.text
     assert "CPU" in response.text
     assert "CUDA" in response.text
-    assert "FPGA" not in response.text
+    assert ">FPGA</dt>" not in response.text
     assert "HIP" not in response.text
     assert "SYCL" not in response.text
-    assert "<strong>3</strong><span>Historical peak: 7</span>" in response.text
+    assert "<strong>3</strong><span>Most ever: 7</span>" in response.text
 
     home = status_client.get("/")
     assert f"{100.0 * campaign.validated_candidates / total:.2f}%" in home.text
@@ -415,7 +472,7 @@ def test_active_unbenchmarked_executor_reports_rate_as_unavailable(
     response = status_client.get("/stats")
     assert "Rate unavailable" in response.text
     assert "Active work has no current benchmark estimate" in response.text
-    assert "Estimated rate by backend" not in response.text
+    assert "Rate by backend" not in response.text
 
 
 def test_current_rate_caps_each_executor_at_effective_policy(
@@ -567,33 +624,37 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
         database.session.commit()
 
     withheld = status_client.get("/stats")
-    assert "Verified candidate found" in withheld.text
-    assert "Details remain private until the planned disclosure" in withheld.text
+    assert "1 in review" in withheld.text
+    assert "Verified by the server, awaiting human review" in withheld.text
     assert withheld_key.hex() not in withheld.text
     assert "Project CPU" in withheld.text
     assert "CPU + GPU (CUDA)" in withheld.text
     assert "20.04 MH/s" in withheld.text
-    assert (
-        "Current rates include only processors with live work leases" in withheld.text
-    )
+    assert "Real performance can wax and wane" in withheld.text
     assert "AMD Ryzen 9 5950X" in withheld.text
     assert "NVIDIA GeForce RTX 3060" in withheld.text
     assert "Intel Arc Pro A40" in withheld.text
-    assert "NVIDIA GeForce RTX 4060" not in withheld.text
+    assert "↳ GPU (CUDA) — NVIDIA GeForce RTX 4060" not in withheld.text
     assert "Test FPGA" in withheld.text
     assert "Rate unavailable" in withheld.text
     assert 'data-sort-key="node"' in withheld.text
     assert 'data-sort-key="candidates"' in withheld.text
+    assert 'data-sort-key="assignments"' not in withheld.text
+    assert "Accepted assignments" not in withheld.text
+    assert "3.70 MH" in withheld.text
+    assert 'title="Exactly 3,703,701 candidates tested"' in withheld.text
+    assert "exactly 3,703,701 candidates tested" in withheld.text
     assert 'aria-sort="descending"' in withheld.text
-    assert 'title="All active processors are trusted by an administrator"' in (
-        withheld.text
-    )
+    assert 'title="Active processors are trusted to verify results"' in withheld.text
     assert "AMD Radeon RX 7800 XT" not in withheld.text
     assert "0.01 MH/s" in withheld.text
     assert "20.00 MH/s" in withheld.text
     assert "A quiet workstation in Cambridge." in withheld.text
-    assert "Accepted search coverage" in withheld.text
-    assert "Trusted executors are authoritative" in withheld.text
+    assert "How much has been searched?" in withheld.text
+    assert (
+        "Project-controlled processors can authoritatively complete"
+        not in withheld.text
+    )
     assert "Trusted node" not in withheld.text
     assert "executor trusted by an administrator" not in withheld.text
     assert "aaaaaaaa…eeee" in withheld.text
@@ -640,7 +701,7 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
     disclosed = status_client.get("/stats")
     assert disclosed_key.hex() in disclosed.text
     assert withheld_key.hex() not in disclosed.text
-    assert "Additional verified candidate details remain private" in disclosed.text
+    assert "1 additional verified candidate is in review" in disclosed.text
 
 
 def test_dashboard_query_count_is_independent_of_contributor_count(

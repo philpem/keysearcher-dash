@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}Join the CMD05 key search{% endblock %}
+{% block title %}BSB Preservation Project: Join Us{% endblock %}
 
 {% block header %}
 <header class="page-header border-bottom">
@@ -12,31 +12,44 @@
 {% endblock %}
 
 {% block content %}
+<section class="mb-5" aria-labelledby="contribution-heading">
+  <p class="eyebrow mb-2">What your computer will do</p>
+  <h2 id="contribution-heading" class="h3 mb-3">Test one small part of a very large search</h2>
+  <p class="fs-5 text-secondary">Every completed range brings us closer to the provisioning password needed to repair BSB receivers after their battery-backed identity memory fails.</p>
+  <p>The worker asks the project server for a bounded range of possible passwords, runs the recovered Eurocypher check for each one, and returns the result. The server keeps track of coverage, verifies any match and can safely reissue unfinished work after an interruption.</p>
+</section>
+
 <section class="mb-5" aria-labelledby="requirements-heading">
   <h2 id="requirements-heading" class="h3 mb-3">What you need</h2>
-  <p>The current release candidate supports Linux on x86-64. It automatically selects a suitable CPU backend and can also discover supported NVIDIA GPUs. Worker state contains a private bearer credential, so its directory must remain readable only by your account.</p>
+  <p>The current release candidate supports Linux on x86-64. It automatically selects a suitable CPU implementation and can also discover supported NVIDIA GPUs. You choose how many CPU threads to offer, and you can stop the worker whenever you need to.</p>
   <p>Start with the <a href="https://github.com/philpem/keysearcher/releases">available release candidates</a>, or <a href="https://github.com/philpem/keysearcher">build the worker from source</a>.</p>
+  <p class="text-secondary">The worker's state directory contains its private project credential and must remain readable only by your account.</p>
+</section>
+
+<section class="mb-5" aria-labelledby="open-source-heading">
+  <h2 id="open-source-heading" class="h3 mb-3">An open-source project</h2>
+  <p>I've released both the <a href="https://github.com/philpem/keysearcher">worker</a> and <a href="https://github.com/philpem/keysearcher-dash">server</a> under GPLv3+. The source code is available on GitHub if you'd like to look through it or build the worker yourself. <a href="https://github.com/philpem/keysearcher/releases">Published releases</a> include SHA-256 checksums so you can check your download before running it.</p>
 </section>
 
 <section class="mb-5" aria-labelledby="run-heading">
-  <h2 id="run-heading" class="h3 mb-3">Run a CPU worker</h2>
+  <h2 id="run-heading" class="h3 mb-3">Start with a CPU worker</h2>
   <p>Create a private state directory, then choose a thread count that leaves the machine comfortable for its usual work. Replace <code>keysearcher_worker</code> with the executable supplied for your platform or build.</p>
   <pre class="command-block rounded-3 p-3"><code>install -d -m 700 "$HOME/.local/state/keysearcher/node"
 ./keysearcher_worker \
   --server https://keysearcher.philpem.me.uk \
   --state-dir "$HOME/.local/state/keysearcher/node" \
   --cpu-threads 4 --cpu-priority idle</code></pre>
-  <p class="text-secondary">The worker performs local and server-issued diagnostics before receiving campaign work. Assignment checkpoints and pending network operations survive restarts.</p>
+  <p class="text-secondary">The worker proves that its implementation gives known answers before receiving search work. Assignment checkpoints and pending network operations survive restarts, so a shutdown or lost connection does not discard completed computation.</p>
 </section>
 
 <section class="mb-5" aria-labelledby="hardware-heading">
-  <h2 id="hardware-heading" class="h3 mb-3">Other hardware</h2>
+  <h2 id="hardware-heading" class="h3 mb-3">Faster hardware</h2>
   <div class="row g-4">
     <div class="col-md-6">
       <article class="card h-100">
         <div class="card-body">
           <h3 class="h5">NVIDIA CUDA</h3>
-          <p class="text-secondary mb-0">The Linux release includes qualified CUDA support. Usable GPUs are discovered automatically and receive independent work.</p>
+          <p class="text-secondary mb-0">The Linux release includes qualified CUDA support. Usable GPUs are discovered automatically and receive their own ranges alongside the CPU.</p>
         </div>
       </article>
     </div>
@@ -52,7 +65,7 @@
 </section>
 
 <section class="callout rounded-3 p-4" aria-labelledby="help-heading">
-  <h2 id="help-heading" class="h4">Need build or device details?</h2>
+  <h2 id="help-heading" class="h4">Need build, GPU or device details?</h2>
   <p class="mb-0">The <a href="https://github.com/philpem/keysearcher#run-a-worker">worker documentation</a> covers release checksums, source builds, CUDA selection, FPGA setup, self-tests, and recovery after interruption.</p>
 </section>
 {% endblock %}
