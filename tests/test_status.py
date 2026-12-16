@@ -186,9 +186,12 @@ def test_no_campaign_and_empty_campaign_are_complete_pages(
 ) -> None:
     home = status_client.get("/")
     assert home.status_code == 200
+    assert "<title>Home — BSB ACM key recovery</title>" in home.text
     assert "Help keep BSB receivers alive" in home.text
     assert "A 3V battery is all that stands between history" in home.text
     assert "HackTV can generate D-MAC signals" in home.text
+    assert "most of its channels closed soon afterwards" in home.text
+    assert "difficult to extract and specific to the receiver" in home.text
     assert "Eurocypher password check" in home.text
     assert "A public, privacy-conscious view" not in home.text
     assert "style-src 'self'" in home.headers["Content-Security-Policy"]
@@ -221,14 +224,33 @@ def test_no_campaign_and_empty_campaign_are_complete_pages(
     assert home.headers["Cache-Control"] == "no-store"
 
     join = status_client.get("/join")
-    assert 'install -d -m 700 "$HOME/.local/state/keysearcher/node"' in join.text
+    assert "<title>Join — BSB ACM key recovery</title>" in join.text
+    assert "Run the client" in join.text
+    assert "Run the worker" not in join.text
+    assert "chmod +x keysearcher-multigpu-x86_64.AppImage" in join.text
+    assert "./keysearcher-multigpu-x86_64.AppImage" in join.text
+    assert r".\keysearcher-windows-x86_64.exe" in join.text
+    assert "./keysearcher_worker</code>" in join.text
+    assert "--cpu-threads 4</code>" in join.text
+    assert "--cpu-priority normal</code>" in join.text
+    assert "--no-cpu</code>" in join.text
+    assert "--no-gpus</code>" in join.text
+    assert "--state-dir /path/to/directory</code>" in join.text
+    assert "--gpu-duty-cycle 50</code>" in join.text
+    assert "configured FPGA must initialise successfully" in join.text
+    assert "nVidia" not in join.text
+    assert "Intel and AMD GPU users" in join.text
+    assert 'href="https://github.com/philpem/keysearcher/issues/69"' in join.text
+    assert 'href="https://github.com/philpem/keysearcher/issues/73"' in join.text
+    assert "--backend cuda" not in join.text
+    assert "install -d" not in join.text
     assert "mkdir -m 700" not in join.text
-    assert "repair BSB receivers" in join.text
-    assert "recovered Eurocypher check" in join.text
-    assert "recovered CMD05 algorithm" not in join.text
+    assert "Test one small part of a very large search" not in join.text
+    assert "recovered Eurocypher check" not in join.text
 
     faq = status_client.get("/faq")
     assert faq.status_code == 200
+    assert "<title>FAQ — BSB ACM key recovery</title>" in faq.text
     assert "Why do the receivers need restoring?" in faq.text
     assert "direct-to-home satellite reception followed on 29 April" in faq.text
     assert "CMD05 provisioning command" in faq.text
@@ -244,6 +266,7 @@ def test_no_campaign_and_empty_campaign_are_complete_pages(
     assert "6.39 years" in faq.text
     assert "233 days" in faq.text
     assert "560,200 RTX 4060-equivalent GPU-hours" in faq.text
+    assert "lowest listed Linux on-demand price" in faq.text
     assert "about $451,000" in faq.text
     assert "about $57,000" in faq.text
     assert "a thousand equally fast GPUs" in faq.text
@@ -251,6 +274,7 @@ def test_no_campaign_and_empty_campaign_are_complete_pages(
     assert "I have not yet benchmarked this search" in faq.text
     assert "claim remains unverified and unproven" in faq.text
     assert "direct connection to an Arduino" in faq.text
+    assert "private state directory or one you specify" in faq.text
     assert "transformation called CMD05" not in faq.text
     assert 'aria-current="page"' in faq.text
     duration_script = status_client.get("/static/duration.js")

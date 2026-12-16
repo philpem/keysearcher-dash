@@ -1,10 +1,9 @@
 {% extends "base.html" %}
 
-{% block title %}Test campaign access{% endblock %}
+{% block title %}Test campaign access — BSB ACM key recovery{% endblock %}
 
 {% block content %}
 <section class="access-panel mx-auto py-lg-4" aria-labelledby="access-heading">
-  <p class="eyebrow mb-1">Restricted preview</p>
   <h1 id="access-heading" class="h2 mb-3">View the test campaign</h1>
   <p id="access-help" class="text-secondary">Enter the test password. The password is sent in the request body and is not stored in the browser cookie.</p>
   {% if invalid %}
@@ -14,7 +13,7 @@
     <input type="hidden" name="return_endpoint" value="{{ return_endpoint }}">
     <label class="form-label" for="test-password">Password</label>
     <input class="form-control mb-3" id="test-password" name="password" type="password" required autocomplete="current-password" aria-describedby="access-help" autofocus>
-    <button class="btn btn-accent" type="submit">Continue</button>
+    <button class="btn btn-primary" type="submit">Continue</button>
   </form>
 </section>
 {% endblock %}

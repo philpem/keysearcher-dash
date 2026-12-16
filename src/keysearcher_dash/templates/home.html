@@ -1,14 +1,13 @@
 {% extends "base.html" %}
 
-{% block title %}BSB Preservation Project: Home{% endblock %}
+{% block title %}Home — BSB ACM key recovery{% endblock %}
 
 {% block header %}
 <header class="site-hero border-bottom">
   <div class="container py-3 py-sm-4">
-    <div class="d-flex flex-row flex-wrap align-items-end justify-content-between gap-3 mb-3 mb-sm-4">
+    <div class="d-flex flex-row flex-wrap align-items-start justify-content-between gap-3 mb-3 mb-sm-4">
       <div>
-        <p class="eyebrow mb-1">Hardware preservation through distributed computing</p>
-        <h1 class="display-5 fw-semibold mb-0">Help keep BSB receivers alive</h1>
+        <h1 class="display-5 mb-0">Help keep BSB receivers alive</h1>
       </div>
       {% if overview %}
       <span class="campaign-state campaign-state-{{ overview.campaign.state }}">{{ overview.campaign.state }}</span>
@@ -57,61 +56,51 @@
 
 {% block content %}
 <section class="mb-5" aria-labelledby="project-heading">
-  <p class="eyebrow mb-2">Why this matters</p>
   <h2 id="project-heading" class="mb-3">A 3V battery is all that stands between history and a blue screen</h2>
-  <p class="fs-5 text-secondary">In March 1990, British Satellite Broadcasting brought the UK five more channels, the Squarial, D-MAC, and the best picture quality British satellite viewers would see until HDTV. That November it was gone, merged with Sky, and most of its channels closed. It was late, over-engineered, but left its mark forever on British television history.</p>
-  <p>HackTV can generate D-MAC signals BSB receivers can receive and display—but these receivers are at risk. The encryption keys in the Access Control Module were lost forever when BSB closed down, and they can't be reset or reprogrammed with ones we know without a 7-byte programming password. The battery protecting these secrets also won't last forever: when it dies, the receiver's keys and identity disappear.</p>
+  <p class="fs-5 text-secondary">In March 1990, British Satellite Broadcasting brought the UK five more channels, the Squarial, D-MAC, and the best picture quality British satellite viewers would see until HDTV. That November it merged with Sky; most of its channels closed soon afterwards. It was late, over-engineered, but left its mark forever on British television history.</p>
+  <p>HackTV can generate D-MAC signals BSB receivers can receive and display—but these receivers are at risk. We don't know BSB's original encryption keys. The copies stored in each Access Control Module are difficult to extract and specific to the receiver they were read from. We also can't reset the ACM or load keys we know without a 7-byte programming password. The battery protecting these secrets also won't last forever: when it dies, the receiver's keys and identity disappear.</p>
 </section>
 
 <section class="mb-5" aria-labelledby="method-heading">
-  <p class="eyebrow mb-2">The recovery problem</p>
   <h2 id="method-heading" class="mb-3">We know how to restore a receiver. We need the password.</h2>
   <p class="mb-4">The ACM can be given a new unit identity and fresh authorisation keys, but its provisioning command (CMD05) is protected with a 7-byte password. The ACM checks that password with the Eurocypher encryption algorithm, using the password as both the input and the key and comparing the result with a fixed value. The secure memory is inside an ASIC chip, protected by a tiny 2K program running on a 6502 processor. We need to find the password which produces the right result.</p>
   <div class="row g-4">
     <div class="col-md-4">
-      <article class="card h-100">
-        <div class="card-body">
+      <article>
           <h3 class="h5 card-title">Recover</h3>
           <p class="card-text text-secondary">The Eurocypher password check has been reconstructed and independently tested on several kinds of hardware.</p>
-        </div>
       </article>
     </div>
     <div class="col-md-4">
-      <article class="card h-100">
-        <div class="card-body">
+      <article>
           <h3 class="h5 card-title">Search together</h3>
-          <p class="card-text text-secondary">The server divides the 56-bit search space into exact ranges for CPUs, GPUs and qualified FPGA hardware around the world.</p>
-        </div>
+          <p class="card-text text-secondary">The server splits the 56-bit search space into chunks small enough for CPUs, GPUs and FPGAs around the world to search.</p>
       </article>
     </div>
     <div class="col-md-4">
-      <article class="card h-100">
-        <div class="card-body">
+      <article>
           <h3 class="h5 card-title">Bring it back</h3>
           <p class="card-text text-secondary">With a recovered password we can restore receiver identities, load known keys and demonstrate BSB's subscription and pay-TV features using HackTV and our own content.</p>
-        </div>
       </article>
     </div>
   </div>
 </section>
 
 <section class="mb-5" aria-labelledby="nostalgia-heading">
-  <p class="eyebrow mb-2">The end result</p>
   <h2 id="nostalgia-heading" class="mb-3">An obscure corner of 1990, working again</h2>
   <p>HackTV lets us explore and show how its authorisation, subscription and pay-per-view features worked: on repaired receivers, with signals we generate on our own PCs.</p>
   <p class="mb-0"><a href="{{ url_for('status.frequently_asked_questions', test='true' if test_preview else None) }}">Read the FAQ</a> for more about the hardware, the search and what the recovered password can do.</p>
 </section>
 
-<section class="callout rounded-3 p-4 p-lg-5" aria-labelledby="participate-heading">
+<section class="bg-body-tertiary border rounded p-4" aria-labelledby="participate-heading">
   <div class="row align-items-center g-3">
     <div class="col-lg">
-      <p class="eyebrow mb-2">Contribute</p>
       <h2 id="participate-heading" class="mb-2">Lend your hardware to a piece of television history</h2>
-      <p class="text-secondary mb-0">The worker can use a supported GPU or spare CPU time, keeps its progress across restarts and can run at idle priority alongside normal desktop workloads.</p>
-      <p class="small text-secondary mt-3 mb-0">The <a href="https://github.com/philpem/keysearcher">worker</a> and <a href="https://github.com/philpem/keysearcher-dash">server</a> are open-source software, released under GPLv3+.</p>
+      <p class="text-secondary mb-0">The client can use a supported GPU or spare CPU time, keeps its progress across restarts and can run at idle priority alongside normal desktop workloads.</p>
+      <p class="small text-secondary mt-3 mb-0">The <a href="https://github.com/philpem/keysearcher">client</a> and <a href="https://github.com/philpem/keysearcher-dash">server</a> are open-source software, released under GPLv3+.</p>
     </div>
     <div class="col-lg-auto">
-      <a class="btn btn-accent btn-lg" href="{{ url_for('status.join_project', test='true' if test_preview else None) }}">Join the search</a>
+      <a class="btn btn-primary btn-lg" href="{{ url_for('status.join_project', test='true' if test_preview else None) }}">Join the search</a>
     </div>
   </div>
 </section>

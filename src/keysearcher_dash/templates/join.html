@@ -1,71 +1,107 @@
 {% extends "base.html" %}
 
-{% block title %}BSB Preservation Project: Join Us{% endblock %}
+{% block title %}Join — BSB ACM key recovery{% endblock %}
 
 {% block header %}
 <header class="page-header border-bottom">
   <div class="container py-4">
-    <p class="eyebrow mb-1">Contribute</p>
     <h1 class="h2 mb-0">Join the search</h1>
   </div>
 </header>
 {% endblock %}
 
 {% block content %}
-<section class="mb-5" aria-labelledby="contribution-heading">
-  <p class="eyebrow mb-2">What your computer will do</p>
-  <h2 id="contribution-heading" class="h3 mb-3">Test one small part of a very large search</h2>
-  <p class="fs-5 text-secondary">Every completed range brings us closer to the provisioning password needed to repair BSB receivers after their battery-backed identity memory fails.</p>
-  <p>The worker asks the project server for a bounded range of possible passwords, runs the recovered Eurocypher check for each one, and returns the result. The server keeps track of coverage, verifies any match and can safely reissue unfinished work after an interruption.</p>
-</section>
-
 <section class="mb-5" aria-labelledby="requirements-heading">
   <h2 id="requirements-heading" class="h3 mb-3">What you need</h2>
-  <p>The current release candidate supports Linux on x86-64. It automatically selects a suitable CPU implementation and can also discover supported NVIDIA GPUs. You choose how many CPU threads to offer, and you can stop the worker whenever you need to.</p>
-  <p>Start with the <a href="https://github.com/philpem/keysearcher/releases">available release candidates</a>, or <a href="https://github.com/philpem/keysearcher">build the worker from source</a>.</p>
-  <p class="text-secondary">The worker's state directory contains its private project credential and must remain readable only by your account.</p>
-</section>
-
-<section class="mb-5" aria-labelledby="open-source-heading">
-  <h2 id="open-source-heading" class="h3 mb-3">An open-source project</h2>
-  <p>I've released both the <a href="https://github.com/philpem/keysearcher">worker</a> and <a href="https://github.com/philpem/keysearcher-dash">server</a> under GPLv3+. The source code is available on GitHub if you'd like to look through it or build the worker yourself. <a href="https://github.com/philpem/keysearcher/releases">Published releases</a> include SHA-256 checksums so you can check your download before running it.</p>
+  <p class="fs-5 text-secondary">A PC running Windows or Linux and a copy of the Keysearcher client. An AMD, Intel or NVIDIA GPU is not required but will make the search much faster.</p>
+  <p>Download one of the <a href="https://github.com/philpem/keysearcher/releases">ready-built Linux AppImages or Windows executables</a>, or <a href="https://github.com/philpem/keysearcher">build the client from source</a>. You can start and stop the client whenever you like.</p>
 </section>
 
 <section class="mb-5" aria-labelledby="run-heading">
-  <h2 id="run-heading" class="h3 mb-3">Start with a CPU worker</h2>
-  <p>Create a private state directory, then choose a thread count that leaves the machine comfortable for its usual work. Replace <code>keysearcher_worker</code> with the executable supplied for your platform or build.</p>
-  <pre class="command-block rounded-3 p-3"><code>install -d -m 700 "$HOME/.local/state/keysearcher/node"
-./keysearcher_worker \
-  --server https://keysearcher.philpem.me.uk \
-  --state-dir "$HOME/.local/state/keysearcher/node" \
-  --cpu-threads 4 --cpu-priority idle</code></pre>
-  <p class="text-secondary">The worker proves that its implementation gives known answers before receiving search work. Assignment checkpoints and pending network operations survive restarts, so a shutdown or lost connection does not discard completed computation.</p>
+  <h2 id="run-heading" class="h3 mb-3">Run the client</h2>
+  <p>On Linux, open a terminal in the directory containing the AppImage, make it executable once and run it:</p>
+  <pre class="command-block rounded-3 p-3"><code>chmod +x keysearcher-multigpu-x86_64.AppImage
+./keysearcher-multigpu-x86_64.AppImage</code></pre>
+  <p>On Windows, extract the downloaded ZIP, open PowerShell in the extracted directory and run:</p>
+  <pre class="command-block rounded-3 p-3"><code>.\keysearcher-windows-x86_64.exe</code></pre>
+  <p>If you build the client from source, run the resulting executable from its build directory:</p>
+  <pre class="command-block rounded-3 p-3"><code>./keysearcher_worker</code></pre>
+  <p>That's it. The client connects to the project server, creates its own private state directory and uses every compatible GPU it can initialise. If no GPU is available, it falls back to CPU searching at idle priority.</p>
+  <p class="text-secondary">The client checks that it gives known answers before receiving search work. It also saves its progress, so stopping it or losing the connection does not discard completed computation.</p>
 </section>
 
-<section class="mb-5" aria-labelledby="hardware-heading">
-  <h2 id="hardware-heading" class="h3 mb-3">Faster hardware</h2>
+<section class="mb-5" aria-labelledby="controls-heading">
+  <h2 id="controls-heading" class="h3 mb-3">Tune the client</h2>
+  <p>By default, the client uses every compatible GPU at full duty cycle, or searches on the CPU at idle priority if no GPU is available. Add one or more of these options to the command you use to run it:</p>
   <div class="row g-4">
     <div class="col-md-6">
-      <article class="card h-100">
-        <div class="card-body">
-          <h3 class="h5">NVIDIA CUDA</h3>
-          <p class="text-secondary mb-0">The Linux release includes qualified CUDA support. Usable GPUs are discovered automatically and receive their own ranges alongside the CPU.</p>
-        </div>
+      <article>
+          <h3 class="h5">Do not use the CPU for searching</h3>
+          <pre class="command-block rounded-3 p-3 mb-2"><code>--no-cpu</code></pre>
+          <p class="text-secondary mb-0">Prevents the client using the CPU for hash work. At least one compatible GPU or configured FPGA must initialise successfully.</p>
       </article>
     </div>
     <div class="col-md-6">
-      <article class="card h-100">
-        <div class="card-body">
-          <h3 class="h5">FPGA</h3>
-          <p class="text-secondary mb-0">Qualified FPGA images are included with release documentation. Each board must be configured explicitly with a stable serial-device path.</p>
-        </div>
+      <article>
+          <h3 class="h5">Choose the CPU thread count</h3>
+          <pre class="command-block rounded-3 p-3 mb-2"><code>--cpu-threads 4</code></pre>
+          <p class="text-secondary mb-0">Runs four CPU search threads alongside any GPUs. Without this option, the CPU fallback uses one fewer than the available physical CPU cores.</p>
+      </article>
+    </div>
+    <div class="col-md-6">
+      <article>
+          <h3 class="h5">Use normal CPU priority</h3>
+          <pre class="command-block rounded-3 p-3 mb-2"><code>--cpu-priority normal</code></pre>
+          <p class="text-secondary mb-0">Runs CPU searching alongside any GPUs and gives it normal priority. CPU searching otherwise runs at idle priority.</p>
+      </article>
+    </div>
+    <div class="col-md-6">
+      <article>
+          <h3 class="h5">Choose where progress is saved</h3>
+          <pre class="command-block rounded-3 p-3 mb-2"><code>--state-dir /path/to/directory</code></pre>
+          <p class="text-secondary mb-0">The client creates the directory with private permissions if it does not already exist.</p>
+      </article>
+    </div>
+    <div class="col-md-6">
+      <article>
+          <h3 class="h5">Do not use the GPUs for searching</h3>
+          <pre class="command-block rounded-3 p-3 mb-2"><code>--no-gpus</code></pre>
+          <p class="text-secondary mb-0">Disables GPU discovery, so the client searches on the CPU instead.</p>
+      </article>
+    </div>
+    <div class="col-md-6">
+      <article>
+          <h3 class="h5">Limit average GPU utilisation</h3>
+          <pre class="command-block rounded-3 p-3 mb-2"><code>--gpu-duty-cycle 50</code></pre>
+          <p class="text-secondary mb-0">Limits each GPU to an average 50% duty cycle. Values from 5 to 100 are accepted.</p>
       </article>
     </div>
   </div>
 </section>
 
-<section class="callout rounded-3 p-4" aria-labelledby="help-heading">
+<section class="mb-5" aria-labelledby="hardware-heading">
+  <h2 id="hardware-heading" class="h3 mb-3">Accelerator cards (GPUs and FPGAs)</h2>
+  <h3 class="h5 mt-4">GPUs</h3>
+  <p>The client supports AMD, Intel and NVIDIA GPUs. NVIDIA support is currently the most optimised; benchmark results from a wider range of AMD and Intel cards will help me improve those versions.</p>
+  <p>You do not need to choose a GPU or install a separate client. Run the same basic command and it will find the supported GPUs in the computer and use them instead of the CPU by default.</p>
+
+  <aside class="alert alert-info mt-4" aria-labelledby="gpu-testing-heading">
+    <h4 id="gpu-testing-heading" class="alert-heading h5">Intel and AMD GPU users</h4>
+    <p>You can help me optimise the GPU code for your hardware. The diagnostic client runs offline, tries several kernel variants and writes a performance log for you to upload.</p>
+    <p class="mb-0">Follow the instructions for <a class="alert-link" href="https://github.com/philpem/keysearcher/issues/69">AMD GPUs in issue #69</a> or <a class="alert-link" href="https://github.com/philpem/keysearcher/issues/73">Intel GPUs in issue #73</a>, then attach the complete log to the matching issue.</p>
+  </aside>
+
+  <h3 class="h5 mt-4">FPGAs</h3>
+  <p>The project supports the generic Chinese PCIe cards built around the Xilinx Virtex-6 LX365T. There is also experimental support for the Celestica/Baidu YZCA-00338, which uses a Xilinx Kintex-7 XC7K480T. FPGA boards need a compatible image and must be configured explicitly; the client documentation covers the additional setup.</p>
+</section>
+
+<section class="mb-5" aria-labelledby="open-source-heading">
+  <h2 id="open-source-heading" class="h3 mb-3">An open-source project</h2>
+  <p>I've released both the <a href="https://github.com/philpem/keysearcher">client</a> and <a href="https://github.com/philpem/keysearcher-dash">server</a> under GPLv3+. The source code is available on GitHub if you'd like to look through it or build the client yourself. <a href="https://github.com/philpem/keysearcher/releases">Published releases</a> include SHA-256 checksums so you can check your download before running it.</p>
+</section>
+
+<section class="border-top pt-4" aria-labelledby="help-heading">
   <h2 id="help-heading" class="h4">Need build, GPU or device details?</h2>
-  <p class="mb-0">The <a href="https://github.com/philpem/keysearcher#run-a-worker">worker documentation</a> covers release checksums, source builds, CUDA selection, FPGA setup, self-tests, and recovery after interruption.</p>
+  <p class="mb-0">The <a href="https://github.com/philpem/keysearcher#run-a-worker">client documentation</a> covers release checksums, source builds, GPU selection, FPGA setup, self-tests, and recovery after interruption.</p>
 </section>
 {% endblock %}
