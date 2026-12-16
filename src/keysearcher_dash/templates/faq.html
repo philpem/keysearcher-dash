@@ -1,11 +1,10 @@
 {% extends "base.html" %}
 
-{% block title %}BSB Preservation Project: FAQ{% endblock %}
+{% block title %}FAQ — BSB ACM key recovery{% endblock %}
 
 {% block header %}
 <header class="page-header border-bottom">
   <div class="container py-4">
-    <p class="eyebrow mb-1">The project explained</p>
     <h1 class="h2 mb-0">Frequently asked questions</h1>
   </div>
 </header>
@@ -43,7 +42,7 @@
     <p>Honestly, we don't know. My {{ reference_gpu_model }} tests {{ format_count(reference_gpu_rate) }} possible passwords per second. At that rate, searching all 2<sup>56</sup> possibilities would take {{ human_duration(complete_keyspace_candidates / reference_gpu_rate) }} with one GPU, {{ human_duration(complete_keyspace_candidates / (reference_gpu_rate * 10)) }} with ten, or {{ human_duration(complete_keyspace_candidates / (reference_gpu_rate * 100)) }} with a hundred.</p>
     <p>Those are worst-case times: the time needed to guarantee that the password has been tested. A brute-force search will take half as long on average if the password is equally likely to be anywhere in the remaining space. We have already tried the obvious choices, including upper- and lower-case words. That does not tell us where the password is in the remaining space, except that it isn't there.</p>
     <p>More or faster GPUs, or additional FPGAs, will find the password more quickly. The graph projects the measured performance of my RTX 4060 across larger numbers of similar consumer graphics cards; other cards, cooling arrangements and interruptions will change the result.</p>
-    <p>For comparison, the complete search represents about 560,200 RTX 4060-equivalent GPU-hours. At the time of writing, on 16 December 2026, an AWS <code>g6.xlarge</code> instance costs $0.8048 per hour on demand. If its GPU matched my RTX 4060's search rate, an <a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-capacity-reservations.html">On-Demand Capacity Reservation</a> would put the full search at about $451,000. The lowest <a href="https://aws.amazon.com/ec2/spot/pricing/">spot price</a> listed across AWS regions is $0.1022 per hour, which would reduce the equivalent figure to about $57,000, but spot capacity can disappear and its price changes over time.</p>
+    <p>For comparison, the complete search represents about 560,200 RTX 4060-equivalent GPU-hours. At the time of writing, on 16 December 2026, the lowest listed Linux on-demand price for an AWS <code>g6.xlarge</code> instance was $0.8048 per hour. If its GPU matched my RTX 4060's search rate, an <a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-capacity-reservations.html">On-Demand Capacity Reservation</a> at that rate would put the full search at about $451,000. The lowest <a href="https://aws.amazon.com/ec2/spot/pricing/">spot price</a> listed across AWS regions is $0.1022 per hour, which would reduce the equivalent figure to about $57,000, but spot capacity can disappear and its price changes over time.</p>
     <p>Running more instances would shorten the search without greatly changing the total compute cost: a thousand equally fast GPUs would reduce the worst case to about 23 days, capacity permitting. These AWS figures are a scale comparison, not a quotation. A <code>g6.xlarge</code> uses an NVIDIA L4 rather than an RTX 4060, and I have not yet benchmarked this search on one, so the real time and cost would depend on its measured rate.</p>
 
     <div class="card duration-estimator"
@@ -108,18 +107,18 @@
 
   <section aria-labelledby="faq-trust">
     <h2 id="faq-trust" class="h4">How can distributed results be trusted?</h2>
-    <p>Workers receive known-answer checks before campaign work. The server verifies reported candidates independently, audits selected ranges on different hardware and uses project-controlled workers to resolve disagreements. A volunteer worker never decides by itself that the search is complete.</p>
+    <p>Clients receive known-answer checks before campaign work. The server verifies reported candidates independently, audits selected ranges on different hardware and uses project-controlled clients to resolve disagreements. A volunteer client never decides by itself that the search is complete.</p>
   </section>
 
   <section aria-labelledby="faq-source">
-    <h2 id="faq-source" class="h4">Can I inspect the worker before running it?</h2>
-    <p>Yes. I've released the <a href="https://github.com/philpem/keysearcher">worker</a> and <a href="https://github.com/philpem/keysearcher-dash">server</a> as open-source software under GPLv3+. All of the source code is available on GitHub, where you can read through it or build the worker yourself. <a href="https://github.com/philpem/keysearcher/releases">Published releases</a> also include SHA-256 checksums so you can check your download.</p>
-    <p>The worker asks the server for ranges of possible passwords, tests them using the CPU, GPU or FPGA hardware you enable, saves its progress in the state directory you choose, and sends its results back to the server.</p>
+    <h2 id="faq-source" class="h4">Can I inspect the client before running it?</h2>
+    <p>Yes. I've released the <a href="https://github.com/philpem/keysearcher">client</a> and <a href="https://github.com/philpem/keysearcher-dash">server</a> as open-source software under GPLv3+. All of the source code is available on GitHub, where you can read through it or build the client yourself. <a href="https://github.com/philpem/keysearcher/releases">Published releases</a> also include SHA-256 checksums so you can check your download.</p>
+    <p>The client asks the server for ranges of possible passwords, tests them using its CPU, GPU or FPGA search backends, saves its progress in a private state directory or one you specify, and sends its results back to the server.</p>
   </section>
 
   <section aria-labelledby="faq-help">
     <h2 id="faq-help" class="h4">How can I help?</h2>
-    <p>Visit the <a href="{{ url_for('status.join_project', test='true' if test_preview else None) }}">Join page</a> to run the worker on Linux. Supported GPUs make the largest contribution, but spare x86-64 CPU time is useful too.</p>
+    <p>Visit the <a href="{{ url_for('status.join_project', test='true' if test_preview else None) }}">Join page</a> to run the client on Windows or Linux. Supported GPUs make the largest contribution, but spare CPU time is useful too.</p>
   </section>
 </div>
 {% endblock %}

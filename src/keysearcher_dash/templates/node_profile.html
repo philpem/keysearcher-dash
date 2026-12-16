@@ -1,11 +1,10 @@
 {% extends "base.html" %}
 
-{% block title %}Name your contributor node{% endblock %}
+{% block title %}Name your contributor node — BSB ACM key recovery{% endblock %}
 
 {% block header %}
 <header class="page-header border-bottom">
   <div class="container py-4">
-    <p class="eyebrow mb-1">Contributor profile</p>
     <h1 class="h2 mb-0">Name your node</h1>
   </div>
 </header>
@@ -29,7 +28,7 @@
       <textarea class="form-control" id="public-description" name="public_description" maxlength="240" rows="3">{{ supplied_description if supplied_description is not none else (node.public_description or '') }}</textarea>
       <div class="form-text">Up to 240 characters. This text is public.</div>
     </div>
-    <button class="btn btn-accent" type="submit">Save public profile</button>
+    <button class="btn btn-primary" type="submit">Save public profile</button>
   </form>
 </section>
 {% endblock %}

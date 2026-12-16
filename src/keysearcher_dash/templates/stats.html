@@ -1,12 +1,11 @@
 {% extends base_template|default("base.html") %}
 
-{% block title %}BSB Preservation Project: Vital Statistics{% endblock %}
+{% block title %}Stats — BSB ACM key recovery{% endblock %}
 
 {% block header %}
 <header class="page-header border-bottom">
   <div class="container py-4 d-flex align-items-end justify-content-between gap-3">
     <div>
-      <p class="eyebrow mb-1">72 quadrillion possibilities, searched together</p>
       <h1 class="h2 mb-0">Key-search progress</h1>
     </div>
     {% if overview %}
@@ -26,7 +25,7 @@
   <div class="card">
     <div class="card-body p-4">
       <div class="d-flex flex-wrap align-items-baseline justify-content-between gap-2 mb-2">
-        <strong class="fs-4 text-accent">{{ format_percent(overview.progress_percent) }}%</strong>
+        <strong class="fs-4 text-primary">{{ format_percent(overview.progress_percent) }}%</strong>
         <span class="text-secondary">{{ human_count(campaign.validated_candidates) }} of {{ human_count(overview.total_candidates) }} candidates covered</span>
       </div>
       <progress class="campaign-progress" value="{{ campaign.validated_candidates }}" max="{{ overview.total_candidates }}" aria-label="Accepted campaign coverage">{{ format_percent(overview.progress_percent) }}%</progress>
@@ -137,7 +136,7 @@
   <p class="text-secondary">Contributors appear after completing accepted work. A <span class="trusted-node" aria-hidden="true">✓</span> marks a node whose active processors are trusted to verify results.</p>
   {% if contributors %}
   <div class="table-responsive rounded-3 border" tabindex="0" role="region" aria-label="Contributor statistics">
-    <table class="table table-dark table-hover align-middle mb-0" data-contributor-table>
+    <table class="table table-hover align-middle mb-0" data-contributor-table>
       <thead>
         <tr>
           <th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort-key="node" data-sort-type="text" data-sort-first="ascending">Node</button></th>
