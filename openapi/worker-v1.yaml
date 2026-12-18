@@ -258,7 +258,7 @@ paths:
   /nodes/{node_id}/assignments/{assignment_id}/heartbeat:
     post:
       operationId: heartbeatAssignment
-      summary: Record liveness and bounded progress for an active assignment
+      summary: Record liveness and recover an expired assignment if still unclaimed
       security:
         - nodeBearer: []
       parameters:

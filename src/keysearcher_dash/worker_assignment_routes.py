@@ -10,11 +10,10 @@ from keysearcher_dash.assignment_lifecycle import (
     AssignmentTerminalError,
     CompletionEvidenceConflictError,
     CompletionSubmission,
-    lock_owned_assignment_for_completion,
+    lock_owned_assignment,
     record_candidate,
     record_completion,
     record_heartbeat,
-    require_active_assignment,
     require_candidate_assignment,
     validate_completion_submission,
     validate_heartbeat_progress,
@@ -33,31 +32,35 @@ from keysearcher_dash.worker_transport import (
 
 
 def heartbeat(node_id: uuid.UUID, assignment_id: uuid.UUID) -> Response:
-    """Record advisory progress and liveness for an active assignment."""
+    """Record progress, recovering an expired lease when it remains unclaimed."""
 
     node = authenticate_node(node_id)
     if isinstance(node, Response):
         return node
-    assignment = assignment_owned_by(node, assignment_id, for_update=True)
-    if isinstance(assignment, Response):
-        return assignment
-    now = current_app.config["TIME_PROVIDER"]()
-    try:
-        require_active_assignment(assignment, now)
-    except AssignmentNotActiveError:
-        database.session.commit()
-        return problem(409, "assignment_not_active", "Assignment is not active")
     try:
         body = json_object({"groups_completed"})
         groups_completed = body["groups_completed"]
         if isinstance(groups_completed, bool) or not isinstance(groups_completed, int):
             raise ValueError("groups_completed must be a non-negative integer")
+    except ValueError as error:
+        return problem(422, "invalid_request", "Invalid request", str(error))
+    assignment = lock_owned_assignment(database.session, node.id, assignment_id)
+    if assignment is None:
+        return problem(404, "assignment_not_found", "Assignment not found")
+    try:
         validate_heartbeat_progress(assignment, groups_completed)
     except ValueError as error:
         return problem(422, "invalid_request", "Invalid request", str(error))
+    now = current_app.config["TIME_PROVIDER"]()
 
     def operation() -> tuple[JsonObject, int]:
-        record_heartbeat(assignment, groups_completed, now)
+        record_heartbeat(
+            database.session,
+            assignment,
+            groups_completed,
+            now,
+            current_app.config["MINIMUM_LEASE_SECONDS"],
+        )
         return {
             "state": assignment.state,
             "lease_expires_at": assignment.lease_expires_at.isoformat(),
@@ -65,6 +68,9 @@ def heartbeat(node_id: uuid.UUID, assignment_id: uuid.UUID) -> Response:
 
     try:
         return idempotent(f"heartbeat:{node.id}:{assignment.id}", body, operation)
+    except AssignmentNotActiveError:
+        database.session.commit()
+        return problem(409, "assignment_not_active", "Assignment is not active")
     except ValueError as error:
         return problem(422, "invalid_request", "Invalid request", str(error))
 
@@ -112,7 +118,7 @@ def complete_assignment(node_id: uuid.UUID, assignment_id: uuid.UUID) -> Respons
     node = authenticate_node(node_id)
     if isinstance(node, Response):
         return node
-    assignment = lock_owned_assignment_for_completion(
+    assignment = lock_owned_assignment(
         database.session,
         node.id,
         assignment_id,

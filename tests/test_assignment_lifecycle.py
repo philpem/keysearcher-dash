@@ -6,14 +6,12 @@ import uuid
 import pytest
 
 from keysearcher_dash.assignment_lifecycle import (
-    AssignmentNotActiveError,
     AssignmentTerminalError,
     CompletionEvidenceConflictError,
     CompletionSubmission,
     record_candidate,
     record_completion,
     record_heartbeat,
-    require_active_assignment,
 )
 from keysearcher_dash.database import database
 from keysearcher_dash.models import (
@@ -94,16 +92,24 @@ def _assignment(*, state: str = "leased") -> tuple[Node, Assignment]:
     return node, assignment
 
 
-def test_heartbeat_expires_stale_lease_without_committing(lifecycle_app) -> None:
-    """The service mutates stale state while leaving rollback policy to its caller."""
+def test_heartbeat_recovers_unclaimed_expired_lease(lifecycle_app) -> None:
+    """Durable work may resume when no allocator has superseded its lease."""
 
     with lifecycle_app.app_context():
-        _, assignment = _assignment()
+        _, assignment = _assignment(state="expired")
+        assignment.work_unit.campaign.state = "active"
         assignment.lease_expires_at = NOW
 
-        with pytest.raises(AssignmentNotActiveError):
-            require_active_assignment(assignment, NOW)
-        assert assignment.state == "expired"
+        record_heartbeat(
+            database.session,
+            assignment,
+            groups_completed=1,
+            now=NOW,
+            minimum_lease_seconds=60,
+        )
+
+        assert assignment.state == "leased"
+        assert assignment.lease_expires_at == NOW + dt.timedelta(seconds=60)
 
 
 def test_heartbeat_records_liveness_and_validates_progress(lifecycle_app) -> None:
@@ -111,7 +117,13 @@ def test_heartbeat_records_liveness_and_validates_progress(lifecycle_app) -> Non
 
     with lifecycle_app.app_context():
         _, assignment = _assignment()
-        record_heartbeat(assignment, groups_completed=1, now=NOW)
+        record_heartbeat(
+            database.session,
+            assignment,
+            groups_completed=1,
+            now=NOW,
+            minimum_lease_seconds=60,
+        )
         assert assignment.last_heartbeat_at == NOW
         assert assignment.executor.last_seen_at == NOW
 

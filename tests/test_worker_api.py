@@ -834,19 +834,36 @@ def test_expired_work_is_reassigned_and_late_results_count_once(postgres_app) ->
         original = first_work.json["assignment"]
         lease_expiry = dt.datetime.fromisoformat(original["lease_expires_at"])
         clock.set(lease_expiry)
-        boundary_heartbeat = client.post(
+
+        recovered_heartbeat = client.post(
             f"/api/worker/v1/nodes/{first[0]}/assignments/"
             f"{original['assignment_id']}/heartbeat",
             json={"groups_completed": 0},
             headers=_idempotency(first[2]),
         )
-        assert boundary_heartbeat.status_code == 409
+        assert recovered_heartbeat.status_code == 200
+        assert recovered_heartbeat.json["state"] == "leased"
+        recovered_expiry = dt.datetime.fromisoformat(
+            recovered_heartbeat.json["lease_expires_at"]
+        )
+        assert recovered_expiry > lease_expiry
 
+        # Once that recovered lease also expires, allocation may safely move the
+        # work to another executor. The original attempt must not then revive.
+        clock.set(recovered_expiry)
         replacement_work = _request_one_work(postgres_app, second)
         assert replacement_work.status_code == 201
         replacement = replacement_work.json["assignment"]
         assert replacement["work_unit_id"] == original["work_unit_id"]
         assert replacement["assignment_id"] != original["assignment_id"]
+
+        superseded_heartbeat = client.post(
+            f"/api/worker/v1/nodes/{first[0]}/assignments/"
+            f"{original['assignment_id']}/heartbeat",
+            json={"groups_completed": 0},
+            headers=_idempotency(first[2]),
+        )
+        assert superseded_heartbeat.status_code == 409
 
         original_status = client.get(
             f"/api/worker/v1/nodes/{first[0]}/assignments/{original['assignment_id']}",

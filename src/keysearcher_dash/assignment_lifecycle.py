@@ -105,7 +105,7 @@ def find_owned_assignment(
     return assignment
 
 
-def lock_owned_assignment_for_completion(
+def lock_owned_assignment(
     session: Session,
     node_id: uuid.UUID,
     assignment_id: uuid.UUID,
@@ -115,6 +115,10 @@ def lock_owned_assignment_for_completion(
     ``None`` deliberately covers both an unknown assignment and ownership
     mismatch. Rows disappearing between the initial lookup and either lock are
     database-integrity failures rather than disclosure-safe not-found results.
+
+    Assignment mutations that can affect scheduling take these locks in the
+    allocator's campaign-then-assignment order. This serializes expired-lease
+    recovery with reassignment and avoids completion/expiry deadlocks.
     """
 
     assignment = find_owned_assignment(session, node_id, assignment_id)
@@ -126,7 +130,7 @@ def lock_owned_assignment_for_completion(
         .with_for_update()
     )
     if campaign_id is None:
-        raise RuntimeError("assignment campaign disappeared during completion")
+        raise RuntimeError("assignment campaign disappeared while acquiring locks")
     locked_assignment = find_owned_assignment(
         session,
         node_id,
@@ -134,33 +138,85 @@ def lock_owned_assignment_for_completion(
         for_update=True,
     )
     if locked_assignment is None:
-        raise RuntimeError("assignment disappeared while acquiring completion lock")
+        raise RuntimeError("assignment disappeared while acquiring locks")
     return locked_assignment
 
 
-def require_active_assignment(assignment: Assignment, now: dt.datetime) -> None:
-    """Expire a stale lease and reject heartbeat work on inactive assignments."""
+def _recover_expired_assignment(
+    session: Session,
+    assignment: Assignment,
+    now: dt.datetime,
+    minimum_lease_seconds: int,
+) -> None:
+    """Re-lease an expired attempt only while its work is still unclaimed.
 
-    if assignment.state == "leased" and assignment.lease_expires_at > now:
-        return
-    if assignment.state == "leased":
-        assignment.state = "expired"
-    raise AssignmentNotActiveError("assignment is not active")
+    The caller holds the campaign and assignment locks. The campaign lock also
+    serializes this check with allocation, so a competing lease cannot appear
+    between the queries and the state transition. Reusing the original lease
+    duration preserves the scheduler's prediction for long-running work.
+    """
+
+    campaign = assignment.work_unit.campaign
+    if campaign.state != "active" or assignment.work_unit.validated_at is not None:
+        raise AssignmentNotActiveError("assignment is not recoverable")
+
+    competing_work_lease = session.scalar(
+        select(Assignment.id)
+        .where(
+            Assignment.id != assignment.id,
+            Assignment.work_unit_id == assignment.work_unit_id,
+            Assignment.state == "leased",
+        )
+        .limit(1)
+    )
+    competing_executor_lease = session.scalar(
+        select(Assignment.id)
+        .where(
+            Assignment.id != assignment.id,
+            Assignment.executor_id == assignment.executor_id,
+            Assignment.state == "leased",
+        )
+        .limit(1)
+    )
+    if competing_work_lease is not None or competing_executor_lease is not None:
+        raise AssignmentNotActiveError("assignment has been superseded")
+
+    original_lease_seconds = max(
+        1,
+        int((assignment.lease_expires_at - assignment.leased_at).total_seconds()),
+    )
+    lease_seconds = max(minimum_lease_seconds, original_lease_seconds)
+    assignment.state = "leased"
+    assignment.lease_expires_at = now + dt.timedelta(seconds=lease_seconds)
 
 
 def record_heartbeat(
+    session: Session,
     assignment: Assignment,
     groups_completed: int,
     now: dt.datetime,
+    minimum_lease_seconds: int,
 ) -> None:
-    """Record liveness for an active locked assignment.
+    """Record liveness, safely recovering an unclaimed expired assignment.
 
     ``groups_completed`` is range-checked even though progress remains advisory;
     authoritative coverage changes only after validated completion evidence.
+    The caller must hold the campaign and assignment locks so recovery cannot
+    race the allocator's reassignment path.
     """
 
     validate_heartbeat_progress(assignment, groups_completed)
-    require_active_assignment(assignment, now)
+    if assignment.state == "leased" and assignment.lease_expires_at <= now:
+        assignment.state = "expired"
+    if assignment.state == "expired":
+        _recover_expired_assignment(
+            session,
+            assignment,
+            now,
+            minimum_lease_seconds,
+        )
+    elif assignment.state != "leased":
+        raise AssignmentNotActiveError("assignment is not active")
     assignment.last_heartbeat_at = now
     assignment.executor.last_seen_at = now
 
