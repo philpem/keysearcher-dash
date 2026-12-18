@@ -98,8 +98,10 @@ scrape configuration.
 
 Every response disables caching and carries restrictive content, framing,
 cross-origin, referrer, permission and transport-security policies. The worker
-API has bounded per-source, per-credential and anonymous-registration fixed
-windows. These in-process limits are defense in depth and apply independently in
+API has bounded per-source, per-credential and new-node-registration fixed
+windows. A matching existing node may recover after the creation quota is
+exhausted, while malformed, conflicting and genuinely new registrations remain
+limited. These in-process limits are defense in depth and apply independently in
 each Gunicorn process; host and provider controls remain responsible for blocking
 sustained volumetric traffic. Production trusts one forwarded source/protocol hop
 because Compose exposes the application only to the Caddy container.

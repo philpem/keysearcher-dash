@@ -8,6 +8,7 @@ from flask import Blueprint, Response, jsonify
 from keysearcher_dash.database import database
 from keysearcher_dash.models import Node
 from keysearcher_dash.node_profiles import issue_profile_claim
+from keysearcher_dash.rate_limits import enforce_node_registration_rate_limit
 from keysearcher_dash.worker_transport import (
     JsonObject,
     RequestConflictError,
@@ -29,12 +30,24 @@ def register_node() -> Response:
         node_id = parse_uuid(body["node_id"], "node_id")
         digest = credential_digest(body["credential"])
     except ValueError as error:
+        limited_response = enforce_node_registration_rate_limit()
+        if limited_response is not None:
+            return limited_response
         return problem(422, "invalid_request", "Invalid request", str(error))
 
+    existing = database.session.get(Node, node_id)
+    credential_matches = existing is not None and hmac.compare_digest(
+        existing.credential_digest,
+        digest,
+    )
+    if not credential_matches:
+        limited_response = enforce_node_registration_rate_limit()
+        if limited_response is not None:
+            return limited_response
+
     def operation() -> tuple[JsonObject, int]:
-        existing = database.session.get(Node, node_id)
         if existing is not None:
-            if not hmac.compare_digest(existing.credential_digest, digest):
+            if not credential_matches:
                 raise RequestConflictError(
                     "node identity already exists with another credential"
                 )

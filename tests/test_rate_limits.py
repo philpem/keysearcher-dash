@@ -58,6 +58,39 @@ def test_registration_limit_returns_retry_after_and_resets(monkeypatch) -> None:
     application.extensions["keysearcher_database"].engine.dispose()
 
 
+def test_existing_node_recovery_bypasses_registration_creation_limit(
+    monkeypatch,
+) -> None:
+    """A restart must not lose durable work after new-node quota exhaustion."""
+
+    clock = FixedMonotonicClock()
+    application = _limited_app(monkeypatch, clock)
+    client = application.test_client()
+    with application.app_context():
+        Base.metadata.create_all(database.state.engine)
+    node_id = str(uuid.uuid4())
+    credential = base64.urlsafe_b64encode(bytes(range(32))).decode().rstrip("=")
+    body = {"node_id": node_id, "credential": credential}
+
+    created = client.post(
+        "/api/worker/v1/nodes",
+        json=body,
+        headers={"Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert created.status_code == 201
+    assert client.post("/api/worker/v1/nodes", json={}).status_code == 422
+    assert client.post("/api/worker/v1/nodes", json={}).status_code == 429
+
+    recovered = client.post(
+        "/api/worker/v1/nodes",
+        json=body,
+        headers={"Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert recovered.status_code == 200
+    assert recovered.json["node_id"] == node_id
+    application.extensions["keysearcher_database"].engine.dispose()
+
+
 def test_test_password_attempt_limit_returns_retry_after(monkeypatch) -> None:
     clock = FixedMonotonicClock()
     application = _limited_app(monkeypatch, clock)
