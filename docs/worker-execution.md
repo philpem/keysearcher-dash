@@ -234,9 +234,12 @@ continues with CPU and configured FPGA executors.
 
 ## Control-plane implications
 
-Worker API v1 accepts `cpu`, `cuda`, `fpga`, `hip` and `sycl` backend kinds.
-Acceptance reserves stable protocol and reputation identities for the optional
-providers; it does not imply that a provider library is installed or qualified.
+Worker API v1 accepts backend kinds as lowercase identifiers of up to 16
+characters, beginning with a letter and otherwise containing letters, digits,
+underscores or hyphens. Current kinds include `cpu`, `cuda`, `fpga`, `hip`,
+`sycl` and `metal`. Acceptance preserves separate protocol and reputation
+identities for qualification providers; it does not imply that a provider is
+installed or qualified.
 
 Executor registration distinguishes:
 

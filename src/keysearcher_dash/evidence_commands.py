@@ -8,7 +8,7 @@ from flask import Flask, current_app
 from flask.cli import with_appcontext
 from sqlalchemy import func, select
 
-from keysearcher_dash.backend_kinds import BACKEND_KINDS
+from keysearcher_dash.backend_kinds import validate_backend_kind
 from keysearcher_dash.command_support import (
     candidate_campaign,
     locked_campaign,
@@ -27,6 +27,19 @@ from keysearcher_dash.models import (
     ValidationEvent,
     WorkUnit,
 )
+
+
+def _backend_kind_option(
+    _context: click.Context, _parameter: click.Parameter, value: str | None
+) -> str | None:
+    """Apply worker-protocol backend syntax to administration filters."""
+
+    if value is None:
+        return None
+    try:
+        return validate_backend_kind(value)
+    except ValueError as error:
+        raise click.BadParameter(str(error)) from error
 
 
 @click.command("candidate-disclose")
@@ -147,7 +160,7 @@ def diagnostic_result_list(executor_id: uuid.UUID | None) -> None:
 
 @click.command("assignment-result-list")
 @click.option("--campaign", "campaign_slug")
-@click.option("--backend", "backend_kind", type=click.Choice(BACKEND_KINDS))
+@click.option("--backend", "backend_kind", callback=_backend_kind_option)
 @click.option("--backend-version")
 @click.option("--fingerprint", "configuration_fingerprint")
 @click.option("--accepted-only", is_flag=True)
@@ -206,9 +219,7 @@ def assignment_result_list(
 
 @click.command("backend-results-rework")
 @click.option("--campaign", "campaign_slug", required=True)
-@click.option(
-    "--backend", "backend_kind", type=click.Choice(BACKEND_KINDS), required=True
-)
+@click.option("--backend", "backend_kind", callback=_backend_kind_option, required=True)
 @click.option("--backend-version")
 @click.option("--fingerprint", "configuration_fingerprint", required=True)
 @click.option(

@@ -244,9 +244,33 @@ def test_extended_gpu_backend_registration(postgres_app, backend_kind: str) -> N
     assert executor.json["backend_kind"] == backend_kind
 
 
-@pytest.mark.parametrize("backend_kind", ["unknown", ["cpu"]])
+def test_qualification_branch_backend_registration(postgres_app) -> None:
+    """Accept a syntactically valid provider without a server-side allow-list."""
+
+    with postgres_app.test_client() as client:
+        node_id, credential, auth = _identity()
+        registration = client.post(
+            "/api/worker/v1/nodes",
+            json={"node_id": node_id, "credential": credential},
+            headers=_idempotency({}),
+        )
+        assert registration.status_code == 201
+        executor = client.put(
+            f"/api/worker/v1/nodes/{node_id}/executors/{uuid.uuid4()}",
+            json={
+                **_executor_registration(),
+                "backend_kind": "experimental-2",
+            },
+            headers=_idempotency(auth),
+        )
+
+    assert executor.status_code == 201
+    assert executor.json["backend_kind"] == "experimental-2"
+
+
+@pytest.mark.parametrize("backend_kind", ["Metal", "2metal", "metal!", ["cpu"]])
 def test_invalid_backend_kind_is_rejected(postgres_app, backend_kind: object) -> None:
-    """Reject unknown names and non-string JSON at the public boundary."""
+    """Reject malformed names and non-string JSON at the public boundary."""
 
     with postgres_app.test_client() as client:
         node_id, credential, auth = _identity()
@@ -264,7 +288,7 @@ def test_invalid_backend_kind_is_rejected(postgres_app, backend_kind: object) ->
 
     assert executor.status_code == 422
     assert executor.json["code"] == "invalid_request"
-    assert "cpu, cuda, fpga, hip, sycl" in executor.json["detail"]
+    assert "lowercase 1 to 16 character identifier" in executor.json["detail"]
 
 
 def test_benchmark_rejects_rate_larger_than_keyspace(postgres_app) -> None:

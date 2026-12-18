@@ -5,7 +5,7 @@ from pathlib import Path
 import yaml
 from openapi_spec_validator import validate
 
-from keysearcher_dash.backend_kinds import BACKEND_KINDS
+from keysearcher_dash.backend_kinds import BACKEND_KIND_PATTERN
 
 
 def test_worker_v1_is_valid_openapi() -> None:
@@ -18,12 +18,14 @@ def test_worker_v1_is_valid_openapi() -> None:
     validate(specification)
 
     schemas = specification["components"]["schemas"]
-    expected_kinds = list(BACKEND_KINDS)
     assert (
-        schemas["ExecutorRegistration"]["properties"]["backend_kind"]["enum"]
-        == expected_kinds
+        schemas["ExecutorRegistration"]["properties"]["backend_kind"]["pattern"]
+        == BACKEND_KIND_PATTERN
     )
-    assert schemas["Executor"]["properties"]["backend_kind"]["enum"] == expected_kinds
+    assert (
+        schemas["Executor"]["properties"]["backend_kind"]["pattern"]
+        == BACKEND_KIND_PATTERN
+    )
     assert schemas["ExecutorRegistration"]["required"] == [
         "backend_kind",
         "worker_version",

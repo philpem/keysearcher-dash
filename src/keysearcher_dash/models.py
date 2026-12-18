@@ -26,8 +26,6 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
-from keysearcher_dash.backend_kinds import BACKEND_KIND_CHECK_SQL
-
 
 class Base(DeclarativeBase):
     """Authoritative SQLAlchemy metadata for application migrations."""
@@ -177,7 +175,6 @@ class Executor(Base):
 
     __tablename__ = "executor"
     __table_args__ = (
-        CheckConstraint(BACKEND_KIND_CHECK_SQL, name="executor_backend_valid"),
         CheckConstraint(
             "measured_rate IS NULL OR measured_rate > 0",
             name="executor_rate_positive",
@@ -305,10 +302,6 @@ class Assignment(Base):
             "purpose IN ('primary', 'qualification', 'audit', 'resolution', "
             "'reassignment')",
             name="assignment_purpose_valid",
-        ),
-        CheckConstraint(
-            BACKEND_KIND_CHECK_SQL,
-            name="assignment_backend_valid",
         ),
         CheckConstraint(
             "configuration_generation >= 0",

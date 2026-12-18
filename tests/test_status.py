@@ -509,6 +509,23 @@ def test_active_unbenchmarked_executor_reports_rate_as_unavailable(
     assert "Rate by backend" not in response.text
 
 
+def test_extension_backend_is_included_in_current_rate(
+    status_app, status_client
+) -> None:
+    """Render a provider branch without requiring a dashboard allow-list update."""
+
+    with status_app.app_context():
+        campaign = _campaign()
+        executor = _executor(backend_kind="experimental-2", measured_rate=12_345)
+        _assignment(campaign, executor, 0)
+        database.session.commit()
+
+    response = status_client.get("/stats")
+    assert response.status_code == 200
+    assert "EXPERIMENTAL-2" in response.text
+    assert "12,345 exact" in response.text
+
+
 def test_current_rate_caps_each_executor_at_effective_policy(
     status_app, status_client
 ) -> None:

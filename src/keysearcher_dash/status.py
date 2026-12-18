@@ -29,7 +29,11 @@ from flask import (
 from flask.typing import ResponseReturnValue
 from sqlalchemy import func, select
 
-from keysearcher_dash.backend_kinds import BACKEND_KIND_PUBLIC_LABELS, BACKEND_KINDS
+from keysearcher_dash.backend_kinds import (
+    backend_kind_public_label,
+    backend_kind_sort_key,
+    ordered_backend_kinds,
+)
 from keysearcher_dash.database import database
 from keysearcher_dash.models import (
     Assignment,
@@ -150,7 +154,7 @@ class _ContributorAggregate:
                 backend_kind,
                 executor_id,
                 ProcessorStatus(
-                    backend_label=BACKEND_KIND_PUBLIC_LABELS[backend_kind],
+                    backend_label=backend_kind_public_label(backend_kind),
                     hardware_model=hardware_model,
                     current_rate=effective_rate,
                 ),
@@ -349,7 +353,7 @@ def _contributors(
             )
         sorted_processors = sorted(
             aggregate.processors,
-            key=lambda item: (BACKEND_KINDS.index(item[0]), item[1]),
+            key=lambda item: (backend_kind_sort_key(item[0]), item[1]),
         )
         contributors.append(
             ContributorStatus(
@@ -358,9 +362,8 @@ def _contributors(
                 public_description=aggregate.public_description,
                 all_active_processors_trusted=(aggregate.all_active_processors_trusted),
                 backend_labels=tuple(
-                    BACKEND_KIND_PUBLIC_LABELS[kind]
-                    for kind in BACKEND_KINDS
-                    if kind in aggregate.backend_kinds
+                    backend_kind_public_label(kind)
+                    for kind in ordered_backend_kinds(aggregate.backend_kinds)
                 ),
                 processors=tuple(
                     processor
