@@ -114,6 +114,28 @@ def enforce_authenticated_worker_rate_limit(node_id: uuid.UUID) -> Response | No
     return _limited_response(retry_after)
 
 
+def enforce_node_registration_rate_limit() -> Response | None:
+    """Apply the creation quota after registration recovery is identified.
+
+    Existing nodes prove possession of their credential in the registration
+    body and do not create server state, so their startup recovery must remain
+    available after the source has exhausted its new-node quota. The route calls
+    this helper for every malformed, conflicting or genuinely new registration.
+    """
+
+    limiters: RateLimiters = current_app.extensions["keysearcher_rate_limiters"]
+    source = request.remote_addr or "unknown"
+    retry_after = limiters.public.acquire(
+        "registration",
+        source,
+        current_app.config["NODE_REGISTRATIONS_PER_HOUR"],
+        3600,
+    )
+    if retry_after is None:
+        return None
+    return _limited_response(retry_after)
+
+
 def init_rate_limits(app: Flask) -> None:
     """Install worker-API limits using validated application configuration."""
 
@@ -150,15 +172,5 @@ def init_rate_limits(app: Flask) -> None:
         )
         if retry_after is not None:
             return _limited_response(retry_after)
-
-        if request.method == "POST" and request.path == "/api/worker/v1/nodes":
-            retry_after = limiters.public.acquire(
-                "registration",
-                source,
-                app.config["NODE_REGISTRATIONS_PER_HOUR"],
-                3600,
-            )
-            if retry_after is not None:
-                return _limited_response(retry_after)
 
         return None
