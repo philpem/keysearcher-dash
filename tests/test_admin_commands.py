@@ -519,7 +519,7 @@ def test_backend_results_can_be_identified_and_flagged_for_trusted_rework(
     """A backend defect quarantines only its immutable assignment snapshots."""
 
     now = dt.datetime(2026, 12, 13, tzinfo=dt.UTC)
-    fingerprint = "hip1-configuration-class"
+    fingerprint = "experimental-2-configuration-class"
     with postgres_app.app_context():
         campaign = Campaign(
             slug="backend-rework",
@@ -538,9 +538,9 @@ def test_backend_results_can_be_identified_and_flagged_for_trusted_rework(
         suspect_executor = Executor(
             id=uuid.uuid4(),
             node=suspect_node,
-            backend_kind="hip",
+            backend_kind="experimental-2",
             worker_version="test-worker/1",
-            backend_version="hip-bitslice-v1",
+            backend_version="experimental-2-bitslice-v1",
             configuration_fingerprint=fingerprint,
             configuration_generation=3,
             measured_rate=1,
@@ -617,14 +617,14 @@ def test_backend_results_can_be_identified_and_flagged_for_trusted_rework(
             "--campaign",
             "backend-rework",
             "--backend",
-            "hip",
+            "experimental-2",
             "--fingerprint",
             fingerprint,
             "--accepted-only",
         ]
     )
     assert listing.exit_code == 0, listing.output
-    assert listing.output.count("hip-bitslice-v1") == 2
+    assert listing.output.count("experimental-2-bitslice-v1") == 2
 
     unconfirmed = runner.invoke(
         args=[
@@ -632,7 +632,7 @@ def test_backend_results_can_be_identified_and_flagged_for_trusted_rework(
             "--campaign",
             "backend-rework",
             "--backend",
-            "hip",
+            "experimental-2",
             "--fingerprint",
             fingerprint,
         ]
@@ -646,7 +646,7 @@ def test_backend_results_can_be_identified_and_flagged_for_trusted_rework(
             "--campaign",
             "backend-rework",
             "--backend",
-            "hip",
+            "experimental-2",
             "--fingerprint",
             fingerprint,
             "--confirm",
@@ -663,7 +663,7 @@ def test_backend_results_can_be_identified_and_flagged_for_trusted_rework(
             "--campaign",
             "backend-rework",
             "--backend",
-            "hip",
+            "experimental-2",
             "--fingerprint",
             fingerprint,
             "--confirm",

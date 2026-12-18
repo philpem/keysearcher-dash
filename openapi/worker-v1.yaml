@@ -448,7 +448,12 @@ components:
       properties:
         backend_kind:
           type: string
-          enum: [cpu, cuda, fpga, hip, sycl]
+          minLength: 1
+          maxLength: 16
+          pattern: '^[a-z][a-z0-9_-]{0,15}$'
+          description: >-
+            Stable compute-provider identifier. Known and qualification-branch
+            providers use the same bounded lowercase identifier syntax.
         worker_version:
           type: string
           minLength: 1
@@ -502,7 +507,9 @@ components:
           format: uuid
         backend_kind:
           type: string
-          enum: [cpu, cuda, fpga, hip, sycl]
+          minLength: 1
+          maxLength: 16
+          pattern: '^[a-z][a-z0-9_-]{0,15}$'
         worker_version:
           type: string
           minLength: 1

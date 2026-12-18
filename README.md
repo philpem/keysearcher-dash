@@ -34,9 +34,11 @@ profile; UUIDs alone never authorize changes. Use `node-profile-name-set` and
   the production rehearsals, faults found and qualification evidence.
 - [Worker API specification](openapi/worker-v1.yaml) defines the HTTP contract.
 
-The OpenAPI document describes only backend kinds implemented by the live
-server. Administration remains an explicit, audited CLI operation; see the
-campaign guide for local and production commands.
+The OpenAPI document accepts bounded lowercase backend identifiers rather than
+enumerating provider implementations. This lets qualification branches retain
+independent protocol and reputation identities without requiring a dashboard
+release for every provider. Administration remains an explicit, audited CLI
+operation; see the campaign guide for local and production commands.
 
 ## Local setup
 

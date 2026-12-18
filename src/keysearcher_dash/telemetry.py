@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from keysearcher_dash.backend_kinds import BACKEND_KINDS
+from keysearcher_dash.backend_kinds import ordered_backend_kinds
 from keysearcher_dash.models import Assignment, Campaign, Executor, Node, WorkUnit
 from keysearcher_dash.reference import reference_verifier
 from keysearcher_dash.work_sizing import effective_executor_rate
@@ -149,17 +149,19 @@ def active_search_status(
 ) -> ActiveSearchStatus:
     """Aggregate one active-executor snapshot with the scheduling rate policy."""
 
-    rate_by_backend = {backend_kind: 0 for backend_kind in BACKEND_KINDS}
+    rate_by_backend: dict[str, int] = {}
     for executor in executors:
         if executor.measured_rate is not None:
-            rate_by_backend[executor.backend_kind] += effective_executor_rate(
+            effective_rate = effective_executor_rate(
                 executor.measured_rate,
                 maximum_effective_rate,
             )
+            rate_by_backend[executor.backend_kind] = (
+                rate_by_backend.get(executor.backend_kind, 0) + effective_rate
+            )
     backend_rates = tuple(
         BackendRate(backend_kind, rate_by_backend[backend_kind])
-        for backend_kind in BACKEND_KINDS
-        if rate_by_backend[backend_kind] > 0
+        for backend_kind in ordered_backend_kinds(rate_by_backend)
     )
     return ActiveSearchStatus(
         executor_count=len(executors),

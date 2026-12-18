@@ -5,7 +5,7 @@ import uuid
 
 from flask import Blueprint, Response, current_app
 
-from keysearcher_dash.backend_kinds import BACKEND_KIND_LABEL, BACKEND_KIND_SET
+from keysearcher_dash.backend_kinds import validate_backend_kind
 from keysearcher_dash.database import database
 from keysearcher_dash.diagnostics import DIAGNOSTIC_BY_ID
 from keysearcher_dash.executor_lifecycle import (
@@ -46,7 +46,7 @@ def register_executor(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
             {"backend_kind", "worker_version"},
             {"backend_version", "configuration_fingerprint", "hardware_model"},
         )
-        backend_kind = body["backend_kind"]
+        backend_kind = validate_backend_kind(body["backend_kind"])
         worker_version = body["worker_version"]
         # API v1 originally registered only these two fields. Keep accepting
         # old released workers so the server can be deployed before clients;
@@ -60,8 +60,6 @@ def register_executor(node_id: uuid.UUID, executor_id: uuid.UUID) -> Response:
             if hardware_model_value is not None
             else None
         )
-        if not isinstance(backend_kind, str) or backend_kind not in BACKEND_KIND_SET:
-            raise ValueError(f"backend_kind must be one of: {BACKEND_KIND_LABEL}")
         if not isinstance(worker_version, str) or not 1 <= len(worker_version) <= 64:
             raise ValueError("worker_version must contain 1 to 64 characters")
         if not isinstance(backend_version, str) or not re.fullmatch(
