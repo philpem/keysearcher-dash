@@ -355,6 +355,13 @@ Allocation also expires overdue leases before preferring abandoned work for
 reassignment. Late results remain admissible, and authoritative duplicates
 increase exact coverage only once.
 
+An original worker may recover an expired lease by heartbeating it while the
+campaign and work remain active, provided neither its executor nor the work unit
+has another active lease. Recovery renews the original lease duration. Once the
+work has been reassigned, the stale heartbeat is rejected so an old worker cannot
+compete with its replacement; candidate and completion evidence from that old
+attempt remain admissible under the late-result rules above.
+
 ## Protocol retention
 
 Successful durable mutation outcomes are retained for seven days by default,
