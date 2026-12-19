@@ -95,6 +95,15 @@ class ContributorStatus:
     last_result_at: dt.datetime
 
 
+@dataclass(frozen=True)
+class SearchTimeStatus:
+    """Consistent public wording for estimated or completed search duration."""
+
+    title: str
+    headline: str
+    detail: str
+
+
 @dataclass
 class _ContributorAggregate:
     """Accumulate executor-level query rows into one public node record."""
@@ -469,6 +478,9 @@ def _human_rate(candidates_per_second: int) -> str:
 def _human_duration(seconds: float) -> str:
     """Format an estimated search duration using an appropriate calendar unit."""
 
+    if seconds < 60:
+        return "less than a minute"
+
     days = seconds / (24 * 60 * 60)
     if days >= 365.25:
         years = days / 365.25
@@ -501,6 +513,61 @@ def _campaign_overview(campaign: Campaign) -> CampaignOverview:
     )
 
 
+def _search_time_status(overview: CampaignOverview) -> SearchTimeStatus:
+    """Describe search timing without duplicating state policy in templates."""
+
+    campaign = overview.campaign
+    search_completed = (
+        campaign.state == "completed" or overview.remaining_candidates == 0
+    )
+    if search_completed:
+        if overview.completion_elapsed_seconds is not None:
+            headline = (
+                f"Completed in {_human_duration(overview.completion_elapsed_seconds)}"
+            )
+        else:
+            headline = "Completed"
+        return SearchTimeStatus(
+            title="Search completed",
+            headline=headline,
+            detail="Wall-clock time from campaign activation to completion.",
+        )
+
+    if campaign.state == "cancelled":
+        return SearchTimeStatus(
+            title="Search status",
+            headline="Search ended",
+            detail="The campaign ended before the whole keyspace was searched.",
+        )
+
+    if campaign.state == "paused":
+        return SearchTimeStatus(
+            title="Search status",
+            headline="Allocation paused",
+            detail="New work is paused, so no completion time is being estimated.",
+        )
+
+    if campaign.state == "draft":
+        return SearchTimeStatus(
+            title="Search status",
+            headline="Not started",
+            detail="The campaign has not been activated.",
+        )
+
+    if overview.estimated_seconds_remaining is not None:
+        return SearchTimeStatus(
+            title="Worst-case time left",
+            headline=_human_duration(overview.estimated_seconds_remaining),
+            detail="At the current rate, to search the whole keyspace.",
+        )
+
+    return SearchTimeStatus(
+        title="Worst-case time left",
+        headline="Not currently estimable",
+        detail="A current measured search rate is required.",
+    )
+
+
 def _page_context(
     overview: CampaignOverview | None, *, test_preview: bool
 ) -> dict[str, object]:
@@ -508,6 +575,7 @@ def _page_context(
 
     return {
         "overview": overview,
+        "search_time": _search_time_status(overview) if overview is not None else None,
         "format_count": _format_count,
         "format_percent": _format_percent,
         "human_count": _human_count,

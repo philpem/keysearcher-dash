@@ -38,7 +38,7 @@
   <h2 id="summary-heading" class="h3 mb-2">The search right now</h2>
   <p class="text-secondary mb-3">These rates are only estimates! Real performance can wax and wane.</p>
   <dl class="row g-3 summary-grid">
-    <div class="col-md-6">
+    <div class="col-md-4">
       <div class="card h-100"><div class="card-body">
         <dt>Combined rate</dt>
         <dd>
@@ -55,7 +55,16 @@
         </dd>
       </div></div>
     </div>
-    <div class="col-md-6">
+    <div class="col-md-4">
+      <div class="card h-100"><div class="card-body">
+        <dt>{{ search_time.title }}</dt>
+        <dd>
+          <strong>{{ search_time.headline }}</strong>
+          <span>{{ search_time.detail }}</span>
+        </dd>
+      </div></div>
+    </div>
+    <div class="col-md-4">
       <div class="card h-100"><div class="card-body">
         <dt>Peak rate</dt>
         <dd>
