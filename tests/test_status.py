@@ -171,6 +171,7 @@ def test_public_number_formatters_are_compact_but_do_not_own_exact_display() -> 
     assert _human_duration(2_017_000_000) == "63.9 years"
     assert _human_duration(201_700_000) == "6.39 years"
     assert _human_duration(129_600) == "1.5 days"
+    assert _human_duration(59) == "less than a minute"
     assert _human_rate(875) == "875 candidates/s"
     assert _human_rate(850_000) == "850 thousand candidates/s"
     assert _human_rate(35_730_092) == "35.7 million candidates/s"
@@ -316,6 +317,8 @@ def test_no_campaign_and_empty_campaign_are_complete_pages(
     assert empty_campaign.status_code == 200
     assert "0 of" in empty_campaign.text
     assert "No active search work" in empty_campaign.text
+    assert "Not started" in empty_campaign.text
+    assert "The campaign has not been activated." in empty_campaign.text
     assert "No verified candidate" in empty_campaign.text
     assert "The search continues." in empty_campaign.text
     assert "No accepted contributions yet" in empty_campaign.text
@@ -444,7 +447,7 @@ def test_current_rate_uses_each_benchmarked_active_executor_once(
 ) -> None:
     with status_app.app_context():
         campaign = _campaign(
-            validated_candidates=12_345,
+            validated_candidates=12,
             peak_search_rate=5_000_000,
         )
         cpu = _executor(backend_kind="cpu", measured_rate=1_200)
@@ -470,6 +473,9 @@ def test_current_rate_uses_each_benchmarked_active_executor_once(
         total = reference_verifier.candidate_count(
             campaign.first_group, campaign.end_group
         )
+        remaining_candidates = total - campaign.validated_candidates
+        expected_seconds = (remaining_candidates + 2_001_200 - 1) // 2_001_200
+        expected_duration = _human_duration(expected_seconds)
 
     response = status_client.get("/stats")
     assert response.status_code == 200
@@ -478,6 +484,8 @@ def test_current_rate_uses_each_benchmarked_active_executor_once(
     assert "1.20 thousand candidates/s" in response.text
     assert "2,000,000 exact" in response.text
     assert "5.00 million candidates/s" in response.text
+    assert expected_duration in response.text
+    assert "At the current rate, to search the whole keyspace." in response.text
     assert "GPU count and worst-case search time" not in response.text
     assert "data-duration-estimator" not in response.text
     assert "CPU" in response.text
@@ -491,6 +499,7 @@ def test_current_rate_uses_each_benchmarked_active_executor_once(
     assert f"{100.0 * campaign.validated_candidates / total:.2f}%" in home.text
     assert "2.00 million candidates/s" in home.text
     assert "5.00 million candidates/s" in home.text
+    assert expected_duration in home.text
     assert "%.6f" not in home.text
 
 
@@ -506,7 +515,81 @@ def test_active_unbenchmarked_executor_reports_rate_as_unavailable(
     response = status_client.get("/stats")
     assert "Rate unavailable" in response.text
     assert "Active work has no current benchmark estimate" in response.text
+    assert "Not currently estimable" in response.text
+    assert "A current measured search rate is required." in response.text
     assert "Rate by backend" not in response.text
+
+
+def test_completed_campaign_reports_audited_wall_clock_duration(
+    status_app, status_client
+) -> None:
+    """Use lifecycle audit evidence rather than mutable campaign timestamps."""
+
+    with status_app.app_context():
+        campaign = _campaign(state="completed")
+        database.session.add_all(
+            [
+                AdministrativeEvent(
+                    event_type="campaign_activated",
+                    target_id=campaign.id,
+                    created_at=NOW - dt.timedelta(days=3, hours=12),
+                ),
+                AdministrativeEvent(
+                    event_type="campaign_completed",
+                    target_id=campaign.id,
+                    created_at=NOW,
+                ),
+            ]
+        )
+        database.session.commit()
+
+    stats = status_client.get("/stats")
+    assert stats.status_code == 200
+    assert "Search completed" in stats.text
+    assert "Completed in 3.5 days" in stats.text
+    assert "Wall-clock time from campaign activation to completion." in stats.text
+
+    home = status_client.get("/")
+    assert home.status_code == 200
+    assert "Search completed" in home.text
+    assert "Completed in 3.5 days" in home.text
+
+
+def test_exhausted_keyspace_uses_final_validation_as_completion_time(
+    status_app, status_client
+) -> None:
+    """Recognise exhaustive completion even before an administrative stop."""
+
+    with status_app.app_context():
+        campaign = _campaign()
+        total_candidates = reference_verifier.candidate_count(
+            campaign.first_group, campaign.end_group
+        )
+        campaign.validated_candidates = total_candidates
+        database.session.add_all(
+            [
+                AdministrativeEvent(
+                    event_type="campaign_activated",
+                    target_id=campaign.id,
+                    created_at=NOW - dt.timedelta(days=1),
+                ),
+                WorkUnit(
+                    campaign=campaign,
+                    first_group=campaign.first_group,
+                    end_group=campaign.end_group,
+                    candidate_count=total_candidates,
+                    generator_version=1,
+                    validation_state="validated",
+                    validated_at=NOW,
+                ),
+            ]
+        )
+        database.session.commit()
+
+    response = status_client.get("/stats")
+    assert response.status_code == 200
+    assert "Completed in 1.0 days" in response.text
+    assert "At the current rate, to search the whole keyspace." not in response.text
 
 
 def test_extension_backend_is_included_in_current_rate(

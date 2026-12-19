@@ -45,8 +45,8 @@ def _campaign() -> Campaign:
         first_group=0,
         end_group=100,
         current_group=20,
-        allocated_candidates=12_000,
-        validated_candidates=10_000,
+        allocated_candidates=12,
+        validated_candidates=10,
         requested_work_seconds=900,
         state="active",
         peak_active_workers=12,
@@ -196,8 +196,8 @@ def test_scrape_reports_aggregate_and_only_active_node_metrics(
         f"keysearcher_campaign_total_candidates{{{campaign_labels}}} {total_candidates}"
     ) in response.text
     expected_samples = {
-        "keysearcher_campaign_allocated_candidates": 12_000,
-        "keysearcher_campaign_validated_candidates": 10_000,
+        "keysearcher_campaign_allocated_candidates": 12,
+        "keysearcher_campaign_validated_candidates": 10,
         "keysearcher_active_executors": 2,
         "keysearcher_active_nodes": 1,
         "keysearcher_current_rate_candidates_per_second": 1_500,

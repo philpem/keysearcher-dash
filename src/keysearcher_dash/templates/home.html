@@ -15,13 +15,13 @@
     </div>
 
     <dl class="row g-2 g-sm-3 headline-stats mb-0">
-      <div class="col-4">
+      <div class="col-6 col-lg-3">
         <div class="headline-stat h-100">
           <dt>Search complete</dt>
           <dd>{% if overview %}{{ format_percent(overview.progress_percent) }}%{% else %}—{% endif %}</dd>
         </div>
       </div>
-      <div class="col-4">
+      <div class="col-6 col-lg-3">
         <div class="headline-stat h-100">
           <dt>Searching now</dt>
           <dd>
@@ -37,7 +37,7 @@
           </dd>
         </div>
       </div>
-      <div class="col-4">
+      <div class="col-6 col-lg-3">
         <div class="headline-stat h-100">
           <dt>Fastest recorded</dt>
           <dd>
@@ -47,6 +47,12 @@
             Unavailable
             {% endif %}
           </dd>
+        </div>
+      </div>
+      <div class="col-6 col-lg-3">
+        <div class="headline-stat h-100">
+          <dt>{% if search_time %}{{ search_time.title }}{% else %}Worst-case time left{% endif %}</dt>
+          <dd>{% if search_time %}{{ search_time.headline }}{% else %}—{% endif %}</dd>
         </div>
       </div>
     </dl>

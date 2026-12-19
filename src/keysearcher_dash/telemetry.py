@@ -7,14 +7,22 @@ silently disagreeing about campaign selection, lease activity or capped rates.
 """
 
 import datetime as dt
+import math
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from keysearcher_dash.backend_kinds import ordered_backend_kinds
-from keysearcher_dash.models import Assignment, Campaign, Executor, Node, WorkUnit
+from keysearcher_dash.models import (
+    AdministrativeEvent,
+    Assignment,
+    Campaign,
+    Executor,
+    Node,
+    WorkUnit,
+)
 from keysearcher_dash.reference import reference_verifier
 from keysearcher_dash.work_sizing import effective_executor_rate
 
@@ -55,7 +63,10 @@ class CampaignOverview:
 
     campaign: Campaign
     total_candidates: int
+    remaining_candidates: int
     progress_percent: float
+    estimated_seconds_remaining: int | None
+    completion_elapsed_seconds: int | None
     active_executors: tuple[ActiveExecutor, ...]
     active_search: ActiveSearchStatus
 
@@ -170,6 +181,62 @@ def active_search_status(
     )
 
 
+def _completion_elapsed_seconds(
+    session: Session,
+    campaign: Campaign,
+    remaining_candidates: int,
+) -> int | None:
+    """Return wall-clock campaign duration when completion can be proven.
+
+    Campaign creation may precede activation by an arbitrary amount, so the
+    audited activation transition is the only suitable start time. Candidate
+    completion is likewise an explicit audited transition. If the configured
+    keyspace was exhausted without a candidate, the final validated work unit
+    marks when authoritative coverage reached the end of the search.
+
+    Older or directly-created campaigns may lack lifecycle audit records. In
+    that case no duration is returned rather than substituting a misleading
+    creation or update timestamp.
+    """
+
+    search_completed = campaign.state == "completed" or remaining_candidates == 0
+    if not search_completed:
+        return None
+
+    activated_at = session.scalar(
+        select(func.min(AdministrativeEvent.created_at)).where(
+            AdministrativeEvent.target_id == campaign.id,
+            AdministrativeEvent.event_type == "campaign_activated",
+        )
+    )
+    if activated_at is None:
+        return None
+
+    if campaign.state == "completed":
+        completed_at = session.scalar(
+            select(func.max(AdministrativeEvent.created_at)).where(
+                AdministrativeEvent.target_id == campaign.id,
+                AdministrativeEvent.event_type == "campaign_completed",
+            )
+        )
+    else:
+        completed_at = session.scalar(
+            select(func.max(WorkUnit.validated_at)).where(
+                WorkUnit.campaign_id == campaign.id,
+                WorkUnit.validated_at.is_not(None),
+            )
+        )
+    if completed_at is None:
+        return None
+
+    elapsed_seconds = (completed_at - activated_at).total_seconds()
+    if elapsed_seconds < 0:
+        raise RuntimeError(
+            f"campaign {campaign.id} completed before its audited activation"
+        )
+    return math.ceil(elapsed_seconds)
+
+
 def campaign_overview(
     session: Session,
     campaign: Campaign,
@@ -181,11 +248,34 @@ def campaign_overview(
     total_candidates = reference_verifier.candidate_count(
         campaign.first_group, campaign.end_group
     )
+    remaining_candidates = total_candidates - campaign.validated_candidates
+    if remaining_candidates < 0:
+        raise RuntimeError(
+            f"campaign {campaign.id} validated coverage exceeds its keyspace"
+        )
+
     executors = active_executors(session, campaign.id, now)
+    active_search = active_search_status(executors, maximum_effective_rate)
+    estimated_seconds_remaining = None
+    if (
+        campaign.state == "active"
+        and remaining_candidates > 0
+        and active_search.estimated_candidates_per_second > 0
+    ):
+        rate = active_search.estimated_candidates_per_second
+        estimated_seconds_remaining = (remaining_candidates + rate - 1) // rate
+
     return CampaignOverview(
         campaign=campaign,
         total_candidates=total_candidates,
+        remaining_candidates=remaining_candidates,
         progress_percent=100.0 * campaign.validated_candidates / total_candidates,
+        estimated_seconds_remaining=estimated_seconds_remaining,
+        completion_elapsed_seconds=_completion_elapsed_seconds(
+            session,
+            campaign,
+            remaining_candidates,
+        ),
         active_executors=executors,
-        active_search=active_search_status(executors, maximum_effective_rate),
+        active_search=active_search,
     )
