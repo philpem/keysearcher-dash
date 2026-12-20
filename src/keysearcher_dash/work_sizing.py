@@ -2,14 +2,13 @@
 
 Benchmarks provide the initial estimate because a new executor has no history.
 Completed assignments then refine that estimate. Measurements are intentionally
-bounded and smoothed: elapsed time is worker-supplied and may be noisy or
-dishonest, but it only influences the reporting executor's future work size.
+bounded: elapsed time is worker-supplied and may be noisy or dishonest, but it
+only influences the reporting executor's public rate and future work size.
 """
 
 MAX_CANDIDATES_PER_SECOND = 1 << 56
 MINIMUM_TIMING_SAMPLE_MS = 5_000
 RATE_CHANGE_FACTOR = 4
-HISTORICAL_WEIGHT = 3
 
 
 def primary_work_candidate_budget(
@@ -68,12 +67,14 @@ def validate_benchmark_rate(rate: int) -> int:
 def rate_from_completion(
     previous_rate: int, candidates_tested: int, elapsed_ms: int
 ) -> int | None:
-    """Estimate a stable rate from one complete, successful assignment.
+    """Return the latest bounded rate from a complete, successful assignment.
 
     Samples shorter than five seconds are ignored because timer and setup costs
     dominate small qualification and test jobs. Longer samples are clamped to
-    one quarter through four times the current estimate, then incorporated with
-    a 75% historical weight. The return value is always positive.
+    one quarter through four times the current estimate so one faulty report
+    cannot grossly distort public totals or subsequent work sizing. Within that
+    safety bound, the latest observation replaces the previous estimate so
+    genuine performance changes are visible after one completed assignment.
     """
 
     if elapsed_ms < MINIMUM_TIMING_SAMPLE_MS or candidates_tested == 0:
@@ -82,8 +83,4 @@ def rate_from_completion(
     observed_rate = max(1, candidates_tested * 1_000 // elapsed_ms)
     minimum_rate = max(1, previous_rate // RATE_CHANGE_FACTOR)
     maximum_rate = min(MAX_CANDIDATES_PER_SECOND, previous_rate * RATE_CHANGE_FACTOR)
-    bounded_rate = min(max(observed_rate, minimum_rate), maximum_rate)
-    smoothed_rate = (previous_rate * HISTORICAL_WEIGHT + bounded_rate) // (
-        HISTORICAL_WEIGHT + 1
-    )
-    return max(1, smoothed_rate)
+    return min(max(observed_rate, minimum_rate), maximum_rate)
