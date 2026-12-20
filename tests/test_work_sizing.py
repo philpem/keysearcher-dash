@@ -54,15 +54,20 @@ def test_short_or_empty_completion_does_not_change_rate() -> None:
     assert rate_from_completion(1_000, 0, 10_000) is None
 
 
-def test_completion_rate_converges_without_following_outliers() -> None:
-    rate = 1_000
-    rate = rate_from_completion(rate, 40_000, 10_000)
-    assert rate == 1_750
+def test_completion_rate_uses_latest_observation_without_smoothing() -> None:
+    # This reproduces an FPGA core update whose improvement was previously
+    # hidden by giving the latest observation only one quarter of the estimate.
+    assert rate_from_completion(6_770_000, 72_000_000, 10_000) == 7_200_000
+
+
+def test_completion_rate_bounds_outliers_against_previous_rate() -> None:
+    rate = rate_from_completion(1_000, 40_000, 10_000)
+    assert rate == 4_000
 
     # The raw sample is 100 times slower. Clamping it to one quarter of the
     # current estimate means one report cannot collapse subsequent WUs.
     rate = rate_from_completion(rate, 175, 10_000)
-    assert rate == 1_421
+    assert rate == 1_000
 
 
 def test_completion_rate_never_exceeds_protocol_limit() -> None:
