@@ -2,11 +2,11 @@
 
 Only aggregate campaign state and nodes with accepted work are shown. Candidate
 bytes, credentials, executor identifiers and nodes that merely registered remain
-private. Contributing nodes disclose owner-provided profile text plus
-worker-reported processor models and rates. A node is marked trusted only when
-all of its active processors are trusted. Current activity is derived from live
-leases; the scheduler-owned campaign aggregate supplies historical peak
-concurrency.
+private. Contributing nodes disclose owner-provided profile text plus the client
+versions, processor models and rates reported by active workers. A node is
+marked trusted only when all of its active processors are trusted. Current
+activity is derived from live leases; the scheduler-owned campaign aggregate
+supplies historical peak concurrency.
 """
 
 import datetime as dt
@@ -32,7 +32,6 @@ from sqlalchemy import func, select
 from keysearcher_dash.backend_kinds import (
     backend_kind_public_label,
     backend_kind_sort_key,
-    ordered_backend_kinds,
 )
 from keysearcher_dash.database import database
 from keysearcher_dash.models import (
@@ -88,7 +87,7 @@ class ContributorStatus:
     display_name: str
     public_description: str | None
     all_active_processors_trusted: bool
-    backend_labels: tuple[str, ...]
+    client_versions: tuple[str, ...]
     processors: tuple[ProcessorStatus, ...]
     combined_current_rate: int | None
     accepted_candidates: int
@@ -111,7 +110,7 @@ class _ContributorAggregate:
     node_id: uuid.UUID
     public_name: str | None
     public_description: str | None
-    backend_kinds: set[str] = field(default_factory=set)
+    client_versions: set[str] = field(default_factory=set)
     processors: list[tuple[str, uuid.UUID, ProcessorStatus, bool]] = field(
         default_factory=list
     )
@@ -145,14 +144,15 @@ class _ContributorAggregate:
         *,
         executor_id: uuid.UUID,
         backend_kind: str,
+        worker_version: str,
         hardware_model: str | None,
         current_rate: int | None,
         trusted: bool,
         maximum_effective_rate: int,
     ) -> None:
-        """Add one campaign-participating processor and its current rate."""
+        """Add one active processor, including its public client version and rate."""
 
-        self.backend_kinds.add(backend_kind)
+        self.client_versions.add(worker_version)
         effective_rate = (
             effective_executor_rate(current_rate, maximum_effective_rate)
             if current_rate is not None
@@ -279,7 +279,6 @@ def _contributors(
             Node.public_name,
             Node.public_description,
             Node.administrator_name_override,
-            Executor.backend_kind,
             func.sum(CompletionResult.candidates_tested),
             func.max(Assignment.completed_at),
         )
@@ -296,7 +295,6 @@ def _contributors(
             Node.public_name,
             Node.public_description,
             Node.administrator_name_override,
-            Executor.backend_kind,
         )
     ).all()
 
@@ -307,7 +305,6 @@ def _contributors(
             public_name,
             public_description,
             administrator_name_override,
-            backend_kind,
             candidate_count,
             completed_at,
         ) = row
@@ -336,16 +333,24 @@ def _contributors(
                 Executor.id,
                 Executor.node_id,
                 Executor.backend_kind,
+                Executor.worker_version,
                 Executor.hardware_model,
             ).where(
                 Executor.node_id.in_(aggregates),
                 Executor.id.in_(active_executor_ids),
             )
         ).all()
-        for executor_id, node_id, backend_kind, hardware_model in processor_rows:
+        for (
+            executor_id,
+            node_id,
+            backend_kind,
+            worker_version,
+            hardware_model,
+        ) in processor_rows:
             aggregates[node_id].add_processor(
                 executor_id=executor_id,
                 backend_kind=backend_kind,
+                worker_version=worker_version,
                 hardware_model=hardware_model,
                 current_rate=current_rates.get(executor_id),
                 trusted=active_by_executor_id[executor_id].trusted,
@@ -370,9 +375,8 @@ def _contributors(
                 or _redacted_node_id(aggregate.node_id),
                 public_description=aggregate.public_description,
                 all_active_processors_trusted=(aggregate.all_active_processors_trusted),
-                backend_labels=tuple(
-                    backend_kind_public_label(kind)
-                    for kind in ordered_backend_kinds(aggregate.backend_kinds)
+                client_versions=tuple(
+                    sorted(aggregate.client_versions, key=str.casefold)
                 ),
                 processors=tuple(
                     processor

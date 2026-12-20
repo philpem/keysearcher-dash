@@ -94,6 +94,7 @@ def _executor(
     trusted: bool = False,
     hardware_model: str | None = None,
     public_description: str | None = None,
+    worker_version: str = "dashboard-test/1",
 ) -> Executor:
     if node is None:
         node = Node(
@@ -107,7 +108,7 @@ def _executor(
         id=uuid.uuid4(),
         node=node,
         backend_kind=backend_kind,
-        worker_version="dashboard-test/1",
+        worker_version=worker_version,
         backend_version=f"{backend_kind}-private-build",
         configuration_fingerprint=f"{backend_kind}-private-configuration",
         hardware_model=hardware_model,
@@ -663,6 +664,7 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
             node=contributor.node,
             trusted=True,
             hardware_model="NVIDIA GeForce RTX 3060",
+            worker_version="dashboard-test/2",
         )
         new_active_gpu = _executor(
             backend_kind="sycl",
@@ -670,12 +672,14 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
             node=contributor.node,
             trusted=True,
             hardware_model="Intel Arc Pro A40",
+            worker_version="dashboard-test/2",
         )
         retired_gpu = _executor(
             backend_kind="cuda",
             measured_rate=35_000_000,
             node=contributor.node,
             hardware_model="NVIDIA GeForce RTX 4060",
+            worker_version="retired-client/1",
         )
         active_unbenchmarked_fpga = _executor(
             backend_kind="fpga",
@@ -683,6 +687,7 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
             node=contributor.node,
             trusted=True,
             hardware_model="Test FPGA",
+            worker_version="dashboard-test/2",
         )
         anonymous_contributor = _executor(
             backend_kind="cuda",
@@ -762,7 +767,9 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
     assert "Verified by the server, awaiting human review" in withheld.text
     assert withheld_key.hex() not in withheld.text
     assert "Project CPU" in withheld.text
-    assert "CPU + GPU (CUDA)" in withheld.text
+    assert "Client version" in withheld.text
+    assert "dashboard-test/1 + dashboard-test/2" in withheld.text
+    assert "retired-client/1" not in withheld.text
     assert "20.04 MH/s" in withheld.text
     assert "Real performance can wax and wane" in withheld.text
     assert "AMD Ryzen 9 5950X" in withheld.text
@@ -772,6 +779,7 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
     assert "Test FPGA" in withheld.text
     assert "Rate unavailable" in withheld.text
     assert 'data-sort-key="node"' in withheld.text
+    assert 'data-sort-key="client-version"' in withheld.text
     assert 'data-sort-key="candidates"' in withheld.text
     assert 'data-sort-key="assignments"' not in withheld.text
     assert "Accepted assignments" not in withheld.text
@@ -796,6 +804,8 @@ def test_candidate_and_contributor_rendering_preserves_public_privacy(
     assert str(named_node_id) not in withheld.text
     assert str(hidden_node_id) not in withheld.text
     assert private_fingerprint not in withheld.text
+    assert "cpu-private-build" not in withheld.text
+    assert "cuda-private-build" not in withheld.text
 
     with status_app.app_context():
         named_node = database.session.get(Node, named_node_id)
@@ -878,3 +888,36 @@ def test_dashboard_query_count_is_independent_of_contributor_count(
     assert response.status_code == 200
     assert len(statements) == 5
     assert "Contributor 7" in response.text
+
+
+def test_inactive_contributor_does_not_disclose_a_stale_client_version(
+    status_app, status_client
+) -> None:
+    with status_app.app_context():
+        campaign = _campaign()
+        executor = _executor(
+            backend_kind="cpu",
+            measured_rate=1_000,
+            public_name="Inactive contributor",
+            worker_version="retired-client/1",
+        )
+        assignment = _assignment(campaign, executor, 0, state="completed")
+        database.session.add(
+            CompletionResult(
+                assignment=assignment,
+                outcome="not_found",
+                candidates_tested=1_234_567,
+                elapsed_ms=10_000,
+                accepted=True,
+                validated_at=NOW,
+            )
+        )
+        database.session.commit()
+
+    response = status_client.get("/stats")
+
+    assert response.status_code == 200
+    assert "Inactive contributor" in response.text
+    assert 'data-sort-client-version=""' in response.text
+    assert "retired-client/1" not in response.text
+    assert response.text.count(">Inactive</span>") == 2
