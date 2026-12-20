@@ -149,7 +149,7 @@
       <thead>
         <tr>
           <th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort-key="node" data-sort-type="text" data-sort-first="ascending">Node</button></th>
-          <th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort-key="backends" data-sort-type="text" data-sort-first="ascending">Backends</button></th>
+          <th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort-key="client-version" data-sort-type="text" data-sort-first="ascending">Client version</button></th>
           <th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort-key="rate" data-sort-type="integer" data-sort-first="descending">Current rate</button></th>
           <th scope="col" aria-sort="descending"><button type="button" class="sort-button" data-sort-key="candidates" data-sort-type="integer" data-sort-first="descending">Candidates tested</button></th>
           <th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort-key="last-result" data-sort-type="text" data-sort-first="descending">Last result</button></th>
@@ -158,7 +158,7 @@
       {% for contributor in contributors %}
       <tbody data-contributor-group
              data-sort-node="{{ contributor.display_name|lower }}"
-             data-sort-backends="{{ contributor.backend_labels|join(' + ')|lower }}"
+             data-sort-client-version="{{ contributor.client_versions|join(' + ')|lower }}"
              data-sort-rate="{{ contributor.combined_current_rate if contributor.combined_current_rate is not none else -1 }}"
              data-sort-candidates="{{ contributor.accepted_candidates }}"
              data-sort-last-result="{{ contributor.last_result_at.isoformat() }}">
@@ -168,7 +168,13 @@
             {% if contributor.all_active_processors_trusted %}<span class="trusted-node" title="Active processors are trusted to verify results"><span aria-hidden="true">✓</span><span class="visually-hidden">Active processors are trusted to verify results.</span></span>{% endif %}
             {% if contributor.public_description %}<span class="contributor-description">{{ contributor.public_description }}</span>{% endif %}
           </th>
-          <td>{{ contributor.backend_labels|join(" + ") }}</td>
+          <td>
+            {% if contributor.client_versions %}
+            {{ contributor.client_versions|join(" + ") }}
+            {% else %}
+            <span class="text-secondary">Inactive</span>
+            {% endif %}
+          </td>
           <td class="text-nowrap">
             {% if contributor.combined_current_rate is not none %}
             {{ megahash_rate(contributor.combined_current_rate) }}
