@@ -44,7 +44,13 @@ class ExecutorConfiguration:
 
 @dataclass(frozen=True)
 class ExecutorRegistration:
-    """The registered executor and whether this transaction created it."""
+    """The registered executor and whether this transaction created it.
+
+    Every accepted, non-idempotent registration starts a new executor session.
+    The generation is intentionally server-owned: clients keep durable executor
+    identities, while the server decides whether assignment timing spans a
+    process or backend-recovery boundary.
+    """
 
     executor: Executor
     created: bool
@@ -105,6 +111,7 @@ def register_executor_configuration(
             configuration_fingerprint=configuration.configuration_fingerprint,
             hardware_model=hardware_model,
             configuration_generation=0,
+            session_generation=1,
             trusted=False,
         )
         session.add(executor)
@@ -113,6 +120,7 @@ def register_executor_configuration(
     if executor.node_id != node_id:
         raise ExecutorIdentityConflictError("executor identity belongs to another node")
 
+    executor.session_generation += 1
     configuration_changed = (
         executor.backend_kind != configuration.backend_kind
         or executor.worker_version != configuration.worker_version

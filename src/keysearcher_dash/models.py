@@ -183,6 +183,10 @@ class Executor(Base):
             "configuration_generation >= 0",
             name="executor_configuration_generation_nonnegative",
         ),
+        CheckConstraint(
+            "session_generation >= 1",
+            name="executor_session_generation_positive",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
@@ -196,6 +200,10 @@ class Executor(Base):
     hardware_model: Mapped[str | None] = mapped_column(String(80))
     measured_rate: Mapped[int | None] = mapped_column(BigInteger)
     configuration_generation: Mapped[int] = mapped_column(Integer, default=0)
+    # A process or executor recovery re-registers this durable identity. The
+    # generation lets assignment timing remain server-owned without changing
+    # the worker protocol or treating ordinary HTTP retries as restarts.
+    session_generation: Mapped[int] = mapped_column(Integer, default=1)
     trusted: Mapped[bool] = mapped_column(default=False)
     registered_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: dt.datetime.now(dt.UTC)
@@ -307,6 +315,10 @@ class Assignment(Base):
             "configuration_generation >= 0",
             name="assignment_configuration_generation_nonnegative",
         ),
+        CheckConstraint(
+            "executor_session_generation >= 1",
+            name="assignment_executor_session_generation_positive",
+        ),
         Index(
             "ix_assignment_backend_configuration",
             "backend_kind",
@@ -337,6 +349,7 @@ class Assignment(Base):
     backend_version: Mapped[str] = mapped_column(String(64))
     configuration_fingerprint: Mapped[str] = mapped_column(String(128))
     configuration_generation: Mapped[int] = mapped_column(Integer)
+    executor_session_generation: Mapped[int] = mapped_column(Integer, default=1)
     leased_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: dt.datetime.now(dt.UTC)
     )

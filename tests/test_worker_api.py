@@ -217,6 +217,37 @@ def test_legacy_registration_is_retained_for_rolling_upgrade(postgres_app) -> No
     assert executor.json["hardware_model"] is None
 
 
+def test_executor_registration_retry_does_not_start_new_session(postgres_app) -> None:
+    """Only a new registration operation marks an executor recovery boundary."""
+
+    with postgres_app.test_client() as client:
+        node_id, credential, auth = _identity()
+        node = client.post(
+            "/api/worker/v1/nodes",
+            json={"node_id": node_id, "credential": credential},
+            headers=_idempotency({}),
+        )
+        assert node.status_code == 201
+
+        executor_id = uuid.uuid4()
+        path = f"/api/worker/v1/nodes/{node_id}/executors/{executor_id}"
+        body = _executor_registration()
+        registration_headers = _idempotency(auth)
+        registered = client.put(path, json=body, headers=registration_headers)
+        replayed = client.put(path, json=body, headers=registration_headers)
+        restarted = client.put(path, json=body, headers=_idempotency(auth))
+
+        assert registered.status_code == 201
+        assert replayed.status_code == 201
+        assert replayed.json == registered.json
+        assert restarted.status_code == 200
+
+    with postgres_app.app_context():
+        executor = database.session.get(Executor, executor_id)
+        assert executor is not None
+        assert executor.session_generation == 2
+
+
 @pytest.mark.parametrize("backend_kind", OPTIONAL_GPU_BACKEND_KINDS)
 def test_extended_gpu_backend_registration(postgres_app, backend_kind: str) -> None:
     """Persist each optional GPU provider kind through the public API."""
