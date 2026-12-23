@@ -71,6 +71,7 @@ def test_configuration_change_advances_generation_and_resets_benchmark(
         )
         database.session.flush()
         created.executor.measured_rate = 100
+        assert created.executor.session_generation == 1
 
         unchanged = register_executor_configuration(
             database.session,
@@ -81,6 +82,7 @@ def test_configuration_change_advances_generation_and_resets_benchmark(
         )
         assert unchanged.created is False
         assert unchanged.executor.configuration_generation == 0
+        assert unchanged.executor.session_generation == 2
         assert unchanged.executor.measured_rate == 100
 
         changed = register_executor_configuration(
@@ -91,6 +93,7 @@ def test_configuration_change_advances_generation_and_resets_benchmark(
             NOW,
         )
         assert changed.executor.configuration_generation == 1
+        assert changed.executor.session_generation == 3
         assert changed.executor.measured_rate is None
 
 

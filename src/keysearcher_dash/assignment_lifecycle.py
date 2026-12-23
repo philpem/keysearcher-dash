@@ -14,7 +14,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, joinedload
 
 from keysearcher_dash.integrity import evaluate_completion
@@ -23,6 +23,7 @@ from keysearcher_dash.models import (
     Campaign,
     CandidateReport,
     CompletionResult,
+    Executor,
     Node,
     WorkUnit,
 )
@@ -366,13 +367,27 @@ def record_completion(
             created=True,
         )
 
-    updated_rate = rate_from_completion(
-        assignment.executor.measured_rate or 1,
-        submission.candidates_tested,
-        submission.elapsed_ms,
-    )
-    if updated_rate is not None:
-        assignment.executor.measured_rate = updated_rate
+    # Completion counts remain authoritative even after recovery, but the
+    # worker's elapsed_ms covers only its current process invocation. Update
+    # throughput only when the same executor session owned the whole lease.
+    # The generation predicate also closes the race with a concurrent
+    # re-registration after the assignment row was loaded.
+    if assignment.executor_session_generation == assignment.executor.session_generation:
+        updated_rate = rate_from_completion(
+            assignment.executor.measured_rate or 1,
+            submission.candidates_tested,
+            submission.elapsed_ms,
+        )
+        if updated_rate is not None:
+            session.execute(
+                update(Executor)
+                .where(
+                    Executor.id == assignment.executor_id,
+                    Executor.session_generation
+                    == assignment.executor_session_generation,
+                )
+                .values(measured_rate=updated_rate)
+            )
     validation = evaluate_completion(
         session,
         result,

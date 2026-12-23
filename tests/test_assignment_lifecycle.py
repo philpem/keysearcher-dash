@@ -185,3 +185,29 @@ def test_late_completion_replays_immutable_evidence(lifecycle_app) -> None:
                 NOW,
                 _audit_draw,
             )
+
+
+def test_recovered_executor_completion_does_not_replace_rate(lifecycle_app) -> None:
+    """A partial work-unit duration must not time the complete candidate count."""
+
+    with lifecycle_app.app_context():
+        node, assignment = _assignment()
+        original_rate = assignment.executor.measured_rate
+        assignment.executor.session_generation += 1
+
+        recording = record_completion(
+            database.session,
+            assignment,
+            node,
+            CompletionSubmission(
+                outcome="not_found",
+                candidates_tested=assignment.work_unit.candidate_count,
+                elapsed_ms=5_000,
+            ),
+            NOW,
+            _audit_draw,
+        )
+
+        assert recording.created is True
+        assert assignment.state == "completed"
+        assert assignment.executor.measured_rate == original_rate
